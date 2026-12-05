@@ -1,0 +1,123 @@
+{
+  "title": "Pandama: Night Watch",
+  "language": [
+    "en"
+  ],
+  "hook": "Guard rural crops through darkness",
+  "game_overview": "Defend your rural Sri Lankan chena farm from wild elephants through the night using a flickering pandama torch and crackling ali wedi firecrackers.",
+  "artstyle": "cartoon",
+  "genre": "arcade",
+  "winning_condition": "Survive all 5 escalating night waves across 3 distinct Sri Lankan rural maps (Village Chena, Lakeside Paddy, and Deep Jungle Grove) until dawn breaks while keeping the village crops above 0% health.",
+  "losing_condition": "Crop Health reaches 0% after wild elephants eat and trample the paddy and banana patches.",
+  "player_mode": "single_player",
+  "supported_orientations": [
+    "landscape",
+    "any"
+  ],
+  "input_methods": [
+    "keyboard",
+    "mouse",
+    "touch"
+  ],
+  "score_options": {
+    "score_type": "points",
+    "score_order": "higher_is_better"
+  },
+  "low_end_device_support": true,
+  "mobile_playable": true,
+  "tv_playable": false,
+  "content_descriptors": [],
+  "controls": [
+    {
+      "input": "W / A / S / D / Arrow Keys / Touch: Left-thumb floating stick (analog)",
+      "action": "Move the village watchman smoothly in 360 degrees across the chena clearing."
+    },
+    {
+      "input": "Mouse Aim / Touch: Movement stick direction",
+      "action": "Aim the flaming pandama torch arc, ali wedi throws, or the carried RGB Party Speaker directional cone."
+    },
+    {
+      "input": "Left Click / Spacebar / Touch: Right-thumb Wave Torch (tap)",
+      "action": "Swing the pandama in a wide fiery arc, or trigger an RGB Bass Pulse when carrying the RGB Party Speaker."
+    },
+    {
+      "input": "Right Click / E / Touch: Right-thumb Ali Wedi (tap)",
+      "action": "Throw a firecracker that detonates after a short fuse with a bright flash and shockwave, instantly scaring and pushing back elephants in range."
+    },
+    {
+      "input": "Q / F / Touch: Right-thumb Mantra (tap)",
+      "action": "Use a collected Ali Mantharaya rolled-leaf scroll near an elephant to hypnotize it, turning it back toward the jungle while scaring away approaching elephants in its path."
+    },
+    {
+      "input": "M / HUD Audio Toggle",
+      "action": "Mute or unmute procedural Web Audio night ambience, sound effects, and RGB Party Speaker loudspeaker music."
+    }
+  ],
+  "sections": [
+    {
+      "title": "Touch Controls Plan",
+      "content": "Left thumb uses a floating analog stick for smooth 360-degree movement and automatic torch aiming along movement direction. Right thumb has three compact momentary tap buttons: Wave Torch (primary arc swing), Ali Wedi (throw firecracker ahead), and Mantra (activate collected Ali Mantharaya near an elephant), keeping zero virtual directional pads.",
+      "summary": "Left-thumb analog stick paired with three compact right-thumb action buttons."
+    },
+    {
+      "title": "Design Pillars",
+      "content": "1. Living Darkness: Pitch-black jungle edges where only glowing eyes reveal approaching herds before they step into firelight. 2. Push-and-Pull Resource Tension: Venturing out to wave back elephants drains torch fuel, forcing tactical sprints back to the watch-hut campfire oil pot. 3. Authentic Cultural Craft: Grounded in rural Sri Lankan chena night-watch traditions with pandama torches, a wooden pela watch-hut, and ali wedi firecrackers.",
+      "summary": "Atmospheric tension, rhythmic light management, and non-lethal rural defense."
+    },
+    {
+      "title": "Core Loop",
+      "content": "Players choose from or progress through 3 distinct night-watch levels (Level 1: Village Chena, Level 2: Lakeside Paddy, Level 3: Deep Jungle Grove), each spanning 5 escalating waves. Wild elephants emerge from map-specific dark jungle trails and lake flanks toward the crop patches. The watchman patrols with a flickering pandama torch, waving it to fill each elephant's Fear Meter, refueling at the pela campfire oil pot, throwing ali wedi firecrackers, casting ali mantharaya hypnosis scrolls, and bringing collected USB drives to the house RGB Party Speaker for directional sonic defense. Completing Level 1 or 2 advances to the Next Night; conquering Level 3 crowns the player Dawn Champion.",
+      "summary": "Patrol 3 distinct rural maps across 5 waves per night, manage torch fuel and special tools, and endure until dawn."
+    },
+    {
+      "title": "Core Mechanics",
+      "content": "1. Pandama Flame & Wave: Casts a flickering warm circle of light. Waving swings a 110-degree ember arc that briefly surges light radius and adds fear to elephants in range. 2. Torch Fuel & Oil Pot Refuel: Fuel steadily drains over time, shrinking the dynamic light radius; standing near the campfire/oil pot beside the pela rapidly restores fuel to 100%. 3. Ali Wedi (Firecrackers): Thrown toward the aim vector with a spark fuse (~0.75s), detonating in a flash, shockwave ring, and boom that scares and pushes back elephants. 4. Ali Mantharaya (Rolled Leaf Scroll): Periodically spawns on the clearing; when used near an elephant (Q / F / Mantra), plays a mystical chant sound, hypnotizes its eyes with glowing spiral eyes, and sends it charging back into the jungle, stampeding other incoming elephants out of its path. 5. RGB Party Speaker & USB Swap: A portable RGB Party Speaker rests beside the pela watch-hut. Periodically, a USB flash drive spawns on the clearing; bringing a collected USB back to the speaker by the house lets the watchman rest the Pandama torch by the campfire and carry the glowing RGB Party Speaker for 15 seconds, projecting directional RGB lighting and a forward range-limited sonic cone that blasts approaching elephants back into the jungle until the track finishes.",
+      "summary": "Dynamic pandama waving, oil pot refuel, ali wedi blasts, ali mantharaya hypnosis, and USB-powered RGB Party Speaker carry."
+    },
+    {
+      "title": "Movement & Scrolling Alignment",
+      "content": "Scrolling Axis: Multi-Directional within a bounded single-screen arena (no camera scrolling). Asset Orientation Baseline: Strict 90-degree orthogonal overhead view; moving entities (watchman, elephants) default to facing right (3 o'clock) for 0-radian atan2 rotation. Player Controls & Action Mappings: Named inputs move_up/down/left/right (WASD/Arrows/Left Analog Stick), aim_pointer (Mouse/Stick), wave_torch (Left Click/Space/Tap), throw_firecracker (Right Click/E/Tap). Movement Physics Dynamics: Responsive 360-degree top-down movement with crisp acceleration (1800 px/s^2) and damping so the player pivots smoothly around crops without sluggish drift. Camera Behavior: Static locked viewport spanning the entire chena clearing with additive micro screen-shake offsets on stomps and firecracker blasts.",
+      "summary": "Fixed single-screen orthogonal top-down arena with 360-degree smooth movement."
+    },
+    {
+      "title": "Visual Hierarchy & Layering",
+      "content": "Layer Separation: Three distinct single-screen 16:9 backdrops—Village Chena (classic chena clearing), Lakeside Paddy (moonlit tank shoreline with animated water ripples, wide bunds, and 4 split patches), and Deep Jungle Grove (central island pela surrounded on all 4 sides by dark rainforest trails)—form calm ground layers beneath high-contrast crops, pela, watchman, and elephants. Dynamic Lighting Layer: An offscreen Canvas 2D lighting buffer fills the scene with deep night darkness (deepest in Level 3) and carves warm flickering pandama circles, campfire light, firecracker flashes, and cycling RGB Party Speaker spotlight cones. HUD Overlay Integration: Compact translucent HUD bar along the top edge showing Level/Wave, Crop Health, Torch Fuel, Ali Wedi, Ali Mantharaya, USB/Speaker timer, Score, and Mute toggle.",
+      "summary": "Three distinct midnight environments pierced by warm firelight, RGB beams, and an uncluttered edge HUD."
+    },
+    {
+      "title": "Characters & Enemies",
+      "content": "Player — Village Watchman: Agile rural farmer holding a cloth-wrapped flaming pandama torch and pouch of ali wedi. Enemy 1 — Regular Elephant: Moderate speed, sturdy silhouette, glowing warm-yellow eyes in the dark; retreats after 2-3 pandama waves or 1 ali wedi blast (+100 Chased!). Enemy 2 — Rogue Tusker: Larger frame with prominent curved ivory tusks and intense glowing amber-red eyes; moves steadily with heavier stomp tremors, drains Crop Health faster, and requires 5-6 pandama waves or an ali wedi blast plus torch pressure to turn back (+250 Chased!).",
+      "summary": "The village night watchman facing Regular Elephants and formidable Rogue Tuskers."
+    },
+    {
+      "title": "Lighting, Particles & Procedural Audio",
+      "content": "Dynamic Lighting: Offscreen canvas night mask pierced by flickering pandama glow, steady hearth campfire light, firecracker light blooms, mystical Ali Mantharaya aura, pulsing cycling RGB LED spotlight cones from the carried RGB Party Speaker, and ambient fireflies; gradual warm dawn twilight shift as the final wave nears completion. Particles: Continuous trailing embers, wave spark bursts, firecracker blast smoke, swirling hypnotic eye spirals, directional RGB sonic wave arcs, and retreating dust puffs. Procedural Web Audio API: Zero external audio files required—synthesizes night crickets, torch whoosh and crackle, elephant trumpets and stomps, resonant Ali Mantharaya hypnosis chimes, and directional stereo-panned upbeat loudspeaker party music while carrying the RGB Party Speaker, controlled via a HUD Mute/Unmute button.",
+      "summary": "Dynamic offscreen lighting, fire/RGB sonic particle systems, and Web Audio API soundscapes."
+    },
+    {
+      "title": "Fairness Tools",
+      "content": "1. Glowing Eyes in the Dark: Approaching elephants show subtle paired glowing eyes along the jungle perimeter before reaching the crops so the player can anticipate flanks. 2. Always-Lit Pela Campfire: The watch-hut campfire acts as a permanent warm landmark and safe refueling zone even if torch fuel runs critically low. 3. Low-Fuel & Crop Alert Cues: Pulsing amber ring around the campfire when fuel drops below 25%, and directional red rim pulses when an elephant begins trampling crops. 4. Inter-Wave Dusk Breathers: Short 3.5-second pauses between waves spawn bonus Ali Wedi pickups near the pela.",
+      "summary": "Glowing eyes telegraphing, campfire beacon, crop damage warnings, and wave breathers."
+    },
+    {
+      "title": "Juice & Game Feel",
+      "content": "Anticipation/Input Juice: Brief wind-up and glowing flame streak during pandama swings; visible sizzling spark trail along the arcing ali wedi throw. State Change Juice: Torch light organically flickers with sine/noise modulation and dims smoothly as fuel depletes; elephants' ears flare and overhead Fear Meters pulse bright orange as fear nears 100%. Impact/Resolution Juice: Tiered screen shake on ali wedi explosions and Rogue Tusker stomps, expanding shockwave rings, dust clouds as elephants pivot and sprint back into the jungle, and floating '+100 Chased!' / '+250 Tusker Chased!' score popups.",
+      "summary": "Tactile firelight flicker, arc trails, stomp tremors, and crisp score popups."
+    },
+    {
+      "title": "Social Mechanics & Audience",
+      "content": "Designed for fans of atmospheric survival arcades and culturally rich indie games. Features local best-score and nights-survived persistence to encourage replayability and mastery of fuel and firecracker efficiency.",
+      "summary": "Accessible single-player arcade survival with local high-score chasing."
+    },
+    {
+      "title": "Accessibility",
+      "content": "High-contrast warm firelight against cool indigo darkness ensures clear silhouette readability; floating fear gauges and glowing eye telegraphs convey threat states without relying on sound; includes a one-click Mute/Unmute toggle and dual WASD/Arrow + touch control parity.",
+      "summary": "Clear audio/visual cues, mute control, and responsive desktop and mobile inputs."
+    },
+    {
+      "title": "Structural Integrity",
+      "content": "Flow: Atmospheric Title Screen ('PANDAMA: NIGHT WATCH' with subtle animated night fireflies, visual control guide for WASD, Mouse Click, and E/Right Click, and 'Start Night Watch' button) -> Active 5-Wave Night Watch (60 FPS requestAnimationFrame with clamped delta-time physics and responsive viewport scaling without scrollbars) -> Dawn Victory or Game Over screen showing total elephants chased, waves/nights survived, final score, and 'Play Again' button.",
+      "summary": "Atmospheric title screen, seamless 60 FPS delta-time gameplay, and summary overlays."
+    }
+  ]
+}
