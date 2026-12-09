@@ -3,6 +3,7 @@
 import {
   HelpCircle,
   Home,
+  Lock,
   Menu,
   Play,
   RotateCw,
@@ -59,20 +60,42 @@ const BACKGROUND_MUSIC_URL =
   'https://storage.googleapis.com/assets-gen-playground/musiclibrary/verdant_bloom.mp3';
 
 const ASSETS_MANIFEST: Record<string, string> = {
-  bg_chena: 'assets/images/chena_clearing_bg.png',
-  bg_lakeside: 'assets/images/lakeside_paddy_bg.png',
-  bg_jungle: 'assets/images/jungle_grove_bg.png',
-  watchman: 'assets/images/player_watchman.png',
-  watchmanSatake: 'assets/images/player_watchman_satake.png',
-  elephant: 'assets/images/regular_elephant.png',
-  tusker: 'assets/images/rogue_tusker.png',
-  pela: 'assets/images/pela_watch_hut.png',
-  campfire: 'assets/images/campfire_oil_pot.png',
-  crop: 'assets/images/crop_patch_paddy_banana.png',
-  firecracker: 'assets/images/ali_wedi_firecracker.png',
-  penDrive: 'assets/images/sound_pen_drive.png',
-  rgbSpeaker: 'assets/images/rgb_party_speaker.png',
+  bg_chena: 'assets/backgrounds/chena_clearing.png',
+  bg_lakeside: 'assets/backgrounds/lakeside_paddy.png',
+  bg_jungle: 'assets/backgrounds/jungle_grove.png',
+  watchman: 'assets/characters/watchman_default.png',
+  watchmanSatake: 'assets/characters/watchman_satake.png',
+  watchmanJbl: 'assets/characters/watchman_jbl.png',
+  watchmanMantra: 'assets/characters/watchman_mantra.png',
+  watchmanBear: 'assets/characters/watchman_bear.png',
+  elephant: 'assets/enemies/elephant_regular.png',
+  tusker: 'assets/enemies/elephant_tusker.png',
+  elephantMud: 'assets/enemies/elephant_mud.png',
+  elephantArmored: 'assets/enemies/elephant_armored.png',
+  pela: 'assets/props/pela_hut.png',
+  campfire: 'assets/props/campfire_pot.png',
+  crop: 'assets/props/crop_patch.png',
+  firecracker: 'assets/props/firecracker.png',
+  penDrive: 'assets/props/usb_drive.png',
+  rgbSpeaker: 'assets/props/jbl_speaker.png',
+  bear: 'assets/props/bear.png',
+  // Preload & cache all UI PNG frames and HUD blocks so zero pop-in occurs
+  uiStartFrame: 'assets/ui/start_screen_frame.png',
+  uiGameOverFrame: 'assets/ui/game_over_frame.png',
+  uiRotateFrame: 'assets/ui/rotate_popup_frame.png',
+  uiHudCrop: 'assets/ui/hud_crop_bar.png',
+  uiHudTorch: 'assets/ui/hud_torch_bar.png',
+  uiHudWedi: 'assets/ui/hud_wedi_badge.png',
+  uiHudMantra: 'assets/ui/hud_mantra_badge.png',
+  uiHudWave: 'assets/ui/hud_wave_banner.png',
+  uiHudMenu: 'assets/ui/hud_menu_btn.png',
 };
+
+const SFX_PRELOAD_URLS: ReadonlyArray<string> = [
+  'assets/sfx/mantharaya.mp3',
+  'assets/sfx/usb_sound.mp3',
+  'assets/sfx/game_over.mp3',
+];
 
 const RGB_CYCLE_PALETTE: ReadonlyArray<[number, number, number]> = [
   [0, 245, 212],   // Neon Cyan
@@ -522,6 +545,26 @@ function writeClearedLevels(levels: number[]) {
   }
 }
 
+function isLevelUnlocked(level: number, cleared: ReadonlyArray<number>): boolean {
+  if (level <= 1) return true;
+  return cleared.includes(level - 1);
+}
+
+function getHighestUnlockedLevel(
+  cleared: ReadonlyArray<number>,
+  maxLevels: number,
+): number {
+  let highest = 1;
+  for (let lvl = 2; lvl <= maxLevels; lvl++) {
+    if (isLevelUnlocked(lvl, cleared)) {
+      highest = lvl;
+    } else {
+      break;
+    }
+  }
+  return highest;
+}
+
 interface CustomWindow extends Window {
   canHandleBackKey?: boolean;
 }
@@ -574,6 +617,7 @@ interface WatchmanState {
   bassPulseFlash: number;
   satakeTimer: number;
   satakeDuration: number;
+  carryingBear: boolean;
 }
 
 interface MantraStream {
@@ -589,6 +633,7 @@ interface MantraStream {
 interface ElephantEntity {
   id: number;
   kind: 'regular' | 'tusker';
+  variant?: 'default' | 'mud' | 'armored';
   x: number;
   y: number;
   vx: number;
@@ -634,11 +679,21 @@ interface FirecrackerProjectile {
 
 interface ArenaPickup {
   id: number;
-  kind: 'wedi' | 'mantra' | 'usb' | 'satake';
+  kind: 'wedi' | 'mantra' | 'usb' | 'satake' | 'bear';
   x: number;
   y: number;
   bobPhase: number;
   life: number;
+}
+
+interface PlacedBear {
+  id: number;
+  x: number;
+  y: number;
+  scaresLeft: number;
+  roarTimer: number;
+  roarCooldown: number;
+  bobPhase: number;
 }
 
 interface MusicNoteParticle {
@@ -734,6 +789,8 @@ interface HudSnapshot {
   satakeRemaining: number;
   satakeDuration: number;
   tusksCollected: number;
+  carryingBear: boolean;
+  placedBearsCount: number;
   wave: number;
   totalWaves: number;
   waveTitle: string;
@@ -907,8 +964,14 @@ export default function App() {
   const {sdk, isReady} = usePlayground();
   const [exitChat] = useRpc<Record<string, unknown>, void>('ExitChat');
 
-  // --- ASSETS ---
-  const {assets, isReady: assetsReady} = useAssets(ASSETS_MANIFEST);
+  // --- ASSETS (Preload + Cache API + Decode all sprites, UI PNGs, and SFX) ---
+  const {
+    assets,
+    isReady: assetsReady,
+    progress: loadProgress,
+    loadedCount,
+    totalCount,
+  } = useAssets(ASSETS_MANIFEST, SFX_PRELOAD_URLS);
 
   const canvasWidth = getConfig('baseCanvasWidth') as number;
   const canvasHeight = getConfig('baseCanvasHeight') as number;
@@ -936,7 +999,24 @@ export default function App() {
       },
     });
 
-  const startLevel = clamp(initialLevel, 1, totalLevels);
+  const [clearedLevels, setClearedLevels] = useState<number[]>(() =>
+    readClearedLevels(),
+  );
+  const clearedLevelsRef = useRef(clearedLevels);
+  clearedLevelsRef.current = clearedLevels;
+
+  const [lockNotice, setLockNotice] = useState<string>('');
+  const lockNoticeTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (lockNoticeTimerRef.current !== null) {
+        window.clearTimeout(lockNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const highestUnlockedStart = getHighestUnlockedLevel(clearedLevels, totalLevels);
+  const startLevel = clamp(initialLevel, 1, highestUnlockedStart);
   const startScore = initialScore;
   const initialLevelCfg = getLevelConfig(startLevel);
 
@@ -976,11 +1056,6 @@ export default function App() {
   const [levelBestScores, setLevelBestScores] = useState<Record<number, number>>(
     () => readLevelBestScores(),
   );
-  const [clearedLevels, setClearedLevels] = useState<number[]>(() =>
-    readClearedLevels(),
-  );
-  const clearedLevelsRef = useRef(clearedLevels);
-  clearedLevelsRef.current = clearedLevels;
 
   const isGameMenuOpenRef = useRef(isGameMenuOpen);
   isGameMenuOpenRef.current = isGameMenuOpen;
@@ -1046,6 +1121,8 @@ export default function App() {
     satakeRemaining: 0,
     satakeDuration: 14,
     tusksCollected: 0,
+    carryingBear: false,
+    placedBearsCount: 0,
     wave: 1,
     totalWaves: initialLevelCfg.waves.length,
     waveTitle: initialLevelCfg.waves[0]?.title ?? 'Dusk Watch',
@@ -1083,12 +1160,17 @@ export default function App() {
         writeLevelBestScores(next);
         return next;
       });
-      setClearedLevels((prev) => {
-        if (prev.includes(activeLvl)) return prev;
-        const next = [...prev, activeLvl].sort((a, b) => a - b);
-        writeClearedLevels(next);
-        return next;
-      });
+      if (!clearedLevelsRef.current.includes(activeLvl)) {
+        const nextCleared = [...clearedLevelsRef.current, activeLvl].sort((a, b) => a - b);
+        clearedLevelsRef.current = nextCleared;
+        writeClearedLevels(nextCleared);
+        setClearedLevels(nextCleared);
+      }
+      if (gameState.status === 'LEVEL_COMPLETE') {
+        const nextUnlocked = Math.min(totalLevels, activeLvl + 1);
+        setSelectedLevel(nextUnlocked);
+        selectedLevelRef.current = nextUnlocked;
+      }
       setNightsSurvived((prev) => {
         const next = prev + 1;
         writeStoredInt(STORAGE_NIGHTS_KEY, next);
@@ -1140,6 +1222,7 @@ export default function App() {
     waveRequested: false,
     throwRequested: false,
     mantraRequested: false,
+    bearPlaceRequested: false,
     lastConfirmHeld: false,
     mouseMoved: false,
     mouseX: (initialLevelCfg.layout.playerSpawn.x + 120) as number,
@@ -1160,6 +1243,7 @@ export default function App() {
     usbSpawnTimer: 9.5,
     satakeSpawnTimer: 16,
     tusksCollected: 0,
+    bearSpawnTimer: 18,
     speakerPulseAccum: 0,
     restedTorchEmberAccum: 0,
     wave: 1,
@@ -1219,6 +1303,7 @@ export default function App() {
       bassPulseFlash: 0,
       satakeTimer: 0,
       satakeDuration: 14,
+      carryingBear: false,
     } as WatchmanState,
     crops: initialLevelCfg.layout.cropPatches.map((c) => ({
       id: c.id,
@@ -1228,6 +1313,7 @@ export default function App() {
       underAttack: false,
     })) as CropPatchRuntime[],
     elephants: [] as ElephantEntity[],
+    placedBears: [] as PlacedBear[],
     projectiles: [] as FirecrackerProjectile[],
     pickups: [] as ArenaPickup[],
     particles: [] as Particle[],
@@ -1342,6 +1428,12 @@ export default function App() {
       }
       if (e.code === 'KeyE' || e.key === 'e' || e.key === 'E') {
         actionQueuesRef.current.throwRequested = true;
+      } else if (
+        e.code === 'KeyB' ||
+        e.key === 'b' ||
+        e.key === 'B'
+      ) {
+        actionQueuesRef.current.bearPlaceRequested = true;
       } else if (
         e.code === 'KeyQ' ||
         e.key === 'q' ||
@@ -1537,9 +1629,19 @@ export default function App() {
         ? getConfig('tuskerFearMax')
         : getConfig('regularElephantFearMax');
 
+    const variant: 'default' | 'mud' | 'armored' =
+      kind === 'tusker'
+        ? s.level >= 3 && Math.random() < 0.5
+          ? 'armored'
+          : 'default'
+        : s.level >= 2 && Math.random() < 0.42
+          ? 'mud'
+          : 'default';
+
     s.elephants.push({
       id: s.nextEntityId++,
       kind,
+      variant,
       x,
       y,
       vx: 0,
@@ -1590,7 +1692,7 @@ export default function App() {
     }
   };
 
-  const spawnSpecialPickup = (kind: 'mantra' | 'usb' | 'satake') => {
+  const spawnSpecialPickup = (kind: 'mantra' | 'usb' | 'satake' | 'bear') => {
     const s = simRef.current;
     const levelCfg = getLevelConfig(s.level);
     const spots = levelCfg.layout.specialPickupSpots;
@@ -1683,6 +1785,8 @@ export default function App() {
       satakeRemaining: s.player.satakeTimer,
       satakeDuration: s.player.satakeDuration,
       tusksCollected: s.tusksCollected,
+      carryingBear: s.player.carryingBear,
+      placedBearsCount: s.placedBears.length,
       wave: s.wave,
       totalWaves: levelCfg.waves.length,
       waveTitle: def?.title ?? 'Night Watch',
@@ -1699,7 +1803,12 @@ export default function App() {
   // Updates the live background preview when selecting a map on the Start Screen
   const previewLevelOnStart = useCallback(
     (level: number) => {
-      const clampedLevel = clamp(level, 1, totalLevels);
+      const requested = clamp(level, 1, totalLevels);
+      if (!isLevelUnlocked(requested, clearedLevelsRef.current)) {
+        gameAudio.playErrorBuzz();
+        return;
+      }
+      const clampedLevel = requested;
       const levelCfg = getLevelConfig(clampedLevel);
       const layout = levelCfg.layout;
       setSelectedLevel(clampedLevel);
@@ -1720,6 +1829,7 @@ export default function App() {
         underAttack: false,
       }));
       s.elephants = [];
+      s.placedBears = [];
       s.projectiles = [];
       s.pickups = [];
       s.shockwaves = [];
@@ -1735,7 +1845,8 @@ export default function App() {
   // --- CORE LIFECYCLE: startRun / initGame / resetGame ---
   const startRun = useCallback(
     (level: number, score: number) => {
-      const clampedLevel = clamp(level, 1, totalLevels);
+      const unlockedMax = getHighestUnlockedLevel(clearedLevelsRef.current, totalLevels);
+      const clampedLevel = clamp(level, 1, unlockedMax);
       const levelCfg = getLevelConfig(clampedLevel);
       const layout = levelCfg.layout;
       levelStartScoreRef.current = score;
@@ -1757,6 +1868,7 @@ export default function App() {
       s.usbSpawnTimer = 9.5 * levelCfg.usbIntervalMultiplier;
       s.satakeSpawnTimer = 15 + Math.random() * 6;
       s.tusksCollected = 0;
+      s.bearSpawnTimer = 18 + Math.random() * 8;
       s.speakerPulseAccum = 0;
       s.restedTorchEmberAccum = 0;
       s.wave = 1;
@@ -1817,6 +1929,7 @@ export default function App() {
         bassPulseFlash: 0,
         satakeTimer: 0,
         satakeDuration: 14,
+        carryingBear: false,
       };
 
       s.crops = layout.cropPatches.map((c) => ({
@@ -1828,6 +1941,7 @@ export default function App() {
       }));
 
       s.elephants = [];
+      s.placedBears = [];
       s.projectiles = [];
       s.pickups = [];
       s.particles = [];
@@ -1850,6 +1964,7 @@ export default function App() {
       actionQueuesRef.current.waveRequested = false;
       actionQueuesRef.current.throwRequested = false;
       actionQueuesRef.current.mantraRequested = false;
+      actionQueuesRef.current.bearPlaceRequested = false;
       actionQueuesRef.current.lastConfirmHeld = false;
 
       setIsGameMenuOpen(false);
@@ -2326,6 +2441,34 @@ export default function App() {
     });
 
     gameAudio.playAliWediFuse();
+  };
+
+  const triggerPlaceBear = () => {
+    const s = simRef.current;
+    const p = s.player;
+    if (!p.carryingBear) return;
+    p.carryingBear = false;
+    s.placedBears.push({
+      id: s.nextEntityId++,
+      x: p.x,
+      y: p.y + 8,
+      scaresLeft: 2,
+      roarTimer: 0.45,
+      roarCooldown: 0.25,
+      bobPhase: 0,
+    });
+    s.shockwaves.push({
+      x: p.x,
+      y: p.y + 8,
+      radius: 10,
+      maxRadius: 95,
+      life: 0.35,
+      maxLife: 0.35,
+      color: '#f59e0b',
+    });
+    addFloatingText(p.x, p.y - 34, 'වලහා මුරට තැබුවා! 🐻', '#fde047', 1.15);
+    gameAudio.playConfirmSelect();
+    syncHudSnapshot();
   };
 
   const triggerAliMantharaya = () => {
@@ -2836,6 +2979,10 @@ export default function App() {
       t.taps.mantra = 0;
       actionQueuesRef.current.mantraRequested = true;
     }
+    if ((t.taps.bear ?? 0) > 0) {
+      t.taps.bear = 0;
+      actionQueuesRef.current.bearPlaceRequested = true;
+    }
 
     if (p.waveCooldown > 0) p.waveCooldown = Math.max(0, p.waveCooldown - dt);
     if (p.waveTimer > 0) p.waveTimer = Math.max(0, p.waveTimer - dt);
@@ -2887,9 +3034,17 @@ export default function App() {
       actionQueuesRef.current.throwRequested = false;
       triggerThrowFirecracker();
     }
+    if (actionQueuesRef.current.bearPlaceRequested) {
+      actionQueuesRef.current.bearPlaceRequested = false;
+      triggerPlaceBear();
+    }
     if (actionQueuesRef.current.mantraRequested) {
       actionQueuesRef.current.mantraRequested = false;
-      triggerAliMantharaya();
+      if (p.carryingBear && (s.mantraCharges <= 0 || s.mantraTargetId === null)) {
+        triggerPlaceBear();
+      } else {
+        triggerAliMantharaya();
+      }
     }
 
     // Flame inertia lag & silky multi-sample ribbon trail along the torch tip (only while holding Pandama)
@@ -3033,11 +3188,11 @@ export default function App() {
       }
     }
 
-    // Rare "සාටකේ" (Kurahan Satakaya) spawn — unlocked after beating Level 1 (active in Level 2+ or once Level 1 is cleared)
-    const satakeUnlocked = s.level >= 2 || clearedLevelsRef.current.includes(1);
+    // Rare "සාටකේ" (Kurahan Satakaya) spawn — unlocked by winning Mission 1, enabled ONLY in Mission 2
+    const satakeEnabled = s.level === 2 && clearedLevelsRef.current.includes(1);
     const hasSatakePickup = s.pickups.some((pk) => pk.kind === 'satake');
     if (
-      satakeUnlocked &&
+      satakeEnabled &&
       !hasSatakePickup &&
       p.satakeTimer <= 0 &&
       s.interWaveTimer <= 0
@@ -3046,6 +3201,86 @@ export default function App() {
       if (s.satakeSpawnTimer <= 0) {
         spawnSpecialPickup('satake');
         s.satakeSpawnTimer = 28 + Math.random() * 10;
+      }
+    }
+
+    // Rare "වලහා" (Bear Companion) spawn — unlocked & enabled ONLY in Level 3
+    const bearEnabled = s.level === 3;
+    const hasBearPickup = s.pickups.some((pk) => pk.kind === 'bear');
+    if (
+      bearEnabled &&
+      !hasBearPickup &&
+      !p.carryingBear &&
+      s.placedBears.length < 2 &&
+      s.interWaveTimer <= 0
+    ) {
+      s.bearSpawnTimer -= dt;
+      if (s.bearSpawnTimer <= 0) {
+        spawnSpecialPickup('bear');
+        s.bearSpawnTimer = 32 + Math.random() * 12;
+      }
+    }
+
+    // Placed Bears guard AI: roar & scare up to 2 approaching elephants each!
+    for (let bi = s.placedBears.length - 1; bi >= 0; bi--) {
+      const b = s.placedBears[bi];
+      b.bobPhase += dt * 3.5;
+      if (b.roarTimer > 0) b.roarTimer = Math.max(0, b.roarTimer - dt);
+      if (b.roarCooldown > 0) b.roarCooldown = Math.max(0, b.roarCooldown - dt);
+
+      if (b.scaresLeft > 0 && b.roarCooldown <= 0) {
+        const bearGuardRadius = assistActive ? 165 : 145;
+        let scaredOne = false;
+        for (const el of s.elephants) {
+          if (el.state === 'fleeing' || el.state === 'hypnotized') continue;
+          if (Math.hypot(el.x - b.x, el.y - b.y) <= bearGuardRadius) {
+            b.scaresLeft -= 1;
+            b.roarTimer = 0.65;
+            b.roarCooldown = 0.7;
+            scaredOne = true;
+            forceElephantRetreat(
+              el,
+              'වලහාට බය වුණා!',
+              '#fde047',
+              1.2,
+              {cx: b.x, cy: b.y},
+            );
+            el.fleeStyle = 'startled';
+            el.startledTimer = 1.65;
+            el.earFlare = 1;
+            triggerScreenShake(0.22, 6);
+            gameAudio.playElephantTrumpet(true);
+            gameAudio.playStampedeThud();
+            s.shockwaves.push({
+              x: b.x,
+              y: b.y,
+              radius: 14,
+              maxRadius: bearGuardRadius,
+              life: 0.42,
+              maxLife: 0.42,
+              color: '#f59e0b',
+            });
+            addFloatingText(
+              b.x,
+              b.y - 42,
+              b.scaresLeft > 0 ? 'ග්‍රෝර්! 🐻 (තව 1)' : 'ග්‍රෝර්! 🐻',
+              '#fbbf24',
+              1.2,
+            );
+            syncHudSnapshot();
+            break;
+          }
+        }
+        if (scaredOne && b.scaresLeft <= 0) {
+          b.roarTimer = 0.55;
+        }
+      }
+
+      if (b.scaresLeft <= 0 && b.roarTimer <= 0) {
+        spawnDust(b.x, b.y, 10, 0);
+        addFloatingText(b.x, b.y - 26, 'වලහා කැලයට ගියා!', '#cbd5e1', 0.95);
+        s.placedBears.splice(bi, 1);
+        syncHudSnapshot();
       }
     }
 
@@ -3192,6 +3427,28 @@ export default function App() {
           });
           gameAudio.playPickupChime('mantra');
           syncHudSnapshot();
+        } else if (pk.kind === 'bear') {
+          if (!p.carryingBear) {
+            p.carryingBear = true;
+            s.bannerText = 'වලහා අතට ගත්තා! B / Q / F ඔබා කැමති තැනක තබන්න!';
+            s.bannerTimer = 3.2;
+            addFloatingText(pk.x, pk.y - 30, 'වලහා ගත්තා! 🐻', '#fbbf24', 1.2);
+            s.shockwaves.push({
+              x: pk.x,
+              y: pk.y,
+              radius: 12,
+              maxRadius: 110,
+              life: 0.38,
+              maxLife: 0.38,
+              color: '#d97706',
+            });
+            gameAudio.playPickupChime('aliya');
+            syncHudSnapshot();
+          } else {
+            setGameState((prev) => ({...prev, score: prev.score + 100}));
+            addFloatingText(pk.x, pk.y - 26, '+100 🐻', '#fbbf24', 1.0);
+            gameAudio.playCoinPickup();
+          }
         }
         s.pickups.splice(i, 1);
       }
@@ -4256,7 +4513,81 @@ export default function App() {
         ctx.arc(0, 0, Math.max(1, ringR - 5), 0, Math.PI * 2);
         ctx.stroke();
         drawSatakePickupCanvas(ctx, 0, 0, pk.bobPhase);
+      } else if (pk.kind === 'bear') {
+        const ringR = Math.max(1, 32 + Math.sin(pk.bobPhase * 1.5) * 3.5);
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.92)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        drawAsset(
+          ctx,
+          assets['bear'],
+          -34,
+          -26,
+          68,
+          52,
+          (fctx) => {
+            fctx.fillStyle = '#78350f';
+            fctx.beginPath();
+            fctx.ellipse(0, 0, 24, 18, 0, 0, Math.PI * 2);
+            fctx.fill();
+          },
+        );
       }
+      ctx.restore();
+    }
+
+    // 6b. Placed Guard Bears (Level 3)
+    for (const b of s.placedBears) {
+      const bobY = Math.sin(b.bobPhase) * 2.2;
+      const roarScale = b.roarTimer > 0 ? 1 + Math.sin((b.roarTimer / 0.65) * Math.PI) * 0.18 : 1;
+      ctx.save();
+      ctx.translate(b.x, b.y + bobY);
+
+      // Subtle guard perimeter ring
+      ctx.strokeStyle =
+        b.roarTimer > 0 ? 'rgba(251, 191, 36, 0.85)' : 'rgba(217, 119, 6, 0.38)';
+      ctx.lineWidth = b.roarTimer > 0 ? 3 : 1.6;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 145, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, 16, 30, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.scale(roarScale, roarScale);
+      drawAsset(
+        ctx,
+        assets['bear'],
+        -42,
+        -32,
+        84,
+        64,
+        (fctx) => {
+          fctx.fillStyle = '#78350f';
+          fctx.beginPath();
+          fctx.ellipse(0, 0, 28, 22, 0, 0, Math.PI * 2);
+          fctx.fill();
+        },
+      );
+      ctx.restore();
+
+      // Remaining scares badge above placed bear
+      ctx.save();
+      ctx.font = `800 11px ${THEME.displayFont}`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(6, 9, 20, 0.92)';
+      const bLabel = `🐻 ${b.scaresLeft}/2`;
+      ctx.strokeText(bLabel, b.x, b.y - 34 + bobY);
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(bLabel, b.x, b.y - 34 + bobY);
       ctx.restore();
     }
 
@@ -4369,9 +4700,17 @@ export default function App() {
         }
       }
 
+      const enemySprite =
+        isTusker && !el.tusksMissing
+          ? el.variant === 'armored' && assets['elephantArmored']
+            ? assets['elephantArmored']
+            : assets['tusker']
+          : el.variant === 'mud' && assets['elephantMud']
+            ? assets['elephantMud']
+            : assets['elephant'];
       drawAsset(
         ctx,
-        isTusker && !el.tusksMissing ? assets['tusker'] : assets['elephant'],
+        enemySprite,
         -baseW / 2,
         -baseH / 2,
         baseW,
@@ -4601,15 +4940,31 @@ export default function App() {
     ctx.scale(scaleX, Math.max(0.5, scaleY));
     ctx.rotate(p.smoothRot);
 
+    const activeWatchmanSprite =
+      p.carryingSpeaker && assets['watchmanJbl']
+        ? assets['watchmanJbl']
+        : p.chantTimer > 0 && assets['watchmanMantra']
+          ? assets['watchmanMantra']
+          : p.carryingBear && assets['watchmanBear']
+            ? assets['watchmanBear']
+            : p.satakeTimer > 0 && assets['watchmanSatake']
+              ? assets['watchmanSatake']
+              : assets['watchman'];
+
+    const isCustomPose =
+      (p.carryingSpeaker && Boolean(assets['watchmanJbl'])) ||
+      (p.chantTimer > 0 && Boolean(assets['watchmanMantra'])) ||
+      (p.carryingBear && Boolean(assets['watchmanBear']));
+    const drawW = isCustomPose ? watchW * 1.18 : watchW;
+    const drawH = isCustomPose ? watchH * 1.12 : watchH;
+
     drawAsset(
       ctx,
-      p.satakeTimer > 0 && assets['watchmanSatake']
-        ? assets['watchmanSatake']
-        : assets['watchman'],
-      -watchW * 0.36,
-      -watchH * 0.52,
-      watchW,
-      watchH,
+      activeWatchmanSprite,
+      -drawW * 0.36,
+      -drawH * 0.52,
+      drawW,
+      drawH,
       (fctx) => {
         fctx.fillStyle = '#d97706';
         fctx.beginPath();
@@ -4654,18 +5009,12 @@ export default function App() {
       ctx.restore();
     }
 
-    // Render carried upright RGB Party Speaker OR live Pandama torch flame
+    // Render carried JBL Speaker RGB glow OR live Pandama torch flame
     if (p.carryingSpeaker) {
-      const carrySpkW = getConfig('assetRgbSpeakerCarryWidth');
-      const carrySpkH = getConfig('assetRgbSpeakerCarryHeight');
-      const beatWave = Math.sin(now * 13.5);
-      const pulseBoost = clamp(p.bassPulseFlash, 0, 0.42) * 0.48;
-      const beatScaleX = 1 + 0.055 * Math.abs(beatWave) + pulseBoost;
-      const beatScaleY = 1 + 0.08 * Math.abs(beatWave) + pulseBoost;
       const sinWalkSpk = Math.sin(p.walkPhase);
       const strideBobSpk = -(sinWalkSpk * sinWalkSpk) * 4.0 * p.moveBlend;
       const breathLiftSpk = -Math.sin(p.idlePhase) * 1.0 * (1 - p.moveBlend * 0.85);
-      const carryDist = 30;
+      const carryDist = 28;
       const sx = p.x + p.leanX * 2.5 + Math.cos(p.renderAimAngle) * carryDist;
       const sy =
         p.y +
@@ -4674,61 +5023,16 @@ export default function App() {
         p.leanY * 2.0 +
         Math.sin(p.renderAimAngle) * carryDist -
         4;
-      const safeCarryScaleX =
-        Math.abs(p.facingScale) < 0.08
-          ? p.facingScale >= 0
-            ? 0.08
-            : -0.08
-          : p.facingScale;
-      const uprightTilt =
-        beatWave * 0.042 +
-        clamp(Math.sin(p.renderAimAngle) * 0.06, -0.06, 0.06) *
-          (safeCarryScaleX >= 0 ? 1 : -1);
-
+      const pulseBoost = clamp(p.bassPulseFlash, 0, 0.42) * 0.5;
       ctx.save();
       ctx.translate(sx, sy);
-
-      // Ground shadow under carried upright speaker
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-      ctx.beginPath();
-      ctx.ellipse(
-        0,
-        carrySpkH * 0.44,
-        Math.max(1, carrySpkW * 0.54),
-        7,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-
-      ctx.rotate(uprightTilt);
-      ctx.scale(safeCarryScaleX * beatScaleX, beatScaleY);
-
-      // Subtle cycling RGB glow halo on upright speaker dual woofer grille
-      const spkGlow = ctx.createRadialGradient(4, 2, 2, 4, 2, 36);
-      spkGlow.addColorStop(0, sampleRgbCycle(now, 0, 0.6));
+      const spkGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, 40 + pulseBoost * 36);
+      spkGlow.addColorStop(0, sampleRgbCycle(now, 0, 0.58 + pulseBoost * 0.3));
       spkGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = spkGlow;
       ctx.beginPath();
-      ctx.arc(4, 2, 36, 0, Math.PI * 2);
+      ctx.arc(0, 0, 40 + pulseBoost * 36, 0, Math.PI * 2);
       ctx.fill();
-
-      drawAsset(
-        ctx,
-        assets['rgbSpeaker'],
-        -carrySpkW / 2,
-        -carrySpkH / 2,
-        carrySpkW,
-        carrySpkH,
-        (fctx) => {
-          fctx.fillStyle = '#1e293b';
-          fctx.fillRect(-carrySpkW / 2, -carrySpkH / 2, carrySpkW, carrySpkH);
-          fctx.strokeStyle = '#e879f9';
-          fctx.lineWidth = 2.5;
-          fctx.strokeRect(-carrySpkW / 2, -carrySpkH / 2, carrySpkW, carrySpkH);
-        },
-      );
       ctx.restore();
     } else {
       // Live flickering Pandama flame with organic inertia lag plume at torch tip
@@ -5155,6 +5459,8 @@ export default function App() {
         drawWarmGlow(pk.x, pk.y + bobY, 58, sampleRgbCycle(now, 0, 0.36));
       } else if (pk.kind === 'satake') {
         drawWarmGlow(pk.x, pk.y + bobY, 64, 'rgba(220, 38, 38, 0.42)');
+      } else if (pk.kind === 'bear') {
+        drawWarmGlow(pk.x, pk.y + bobY, 66, 'rgba(245, 158, 11, 0.42)');
       }
     }
 
@@ -5181,14 +5487,18 @@ export default function App() {
           ? 'අලි මන්තරය'
           : pk.kind === 'satake'
             ? 'සාටකේ'
-            : 'USB';
+            : pk.kind === 'bear'
+              ? 'වලහා'
+              : 'USB';
       ctx.strokeText(label, pk.x, pk.y + bobY - 34);
       ctx.fillStyle =
         pk.kind === 'mantra'
           ? '#5eead4'
           : pk.kind === 'satake'
             ? '#fca5a5'
-            : '#67e8f9';
+            : pk.kind === 'bear'
+              ? '#fbbf24'
+              : '#67e8f9';
       ctx.fillText(label, pk.x, pk.y + bobY - 34);
       ctx.restore();
     }
@@ -5852,18 +6162,49 @@ export default function App() {
         WebkitUserSelect: 'none',
         WebkitTouchCallout: 'none',
       }}>
-      {/* Distinctive Thematic Typography Import */}
+      {/* Distinctive Thematic Typography & Mobile Rotate Keyframe */}
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+        @keyframes phoneRotate90 {
+          0%, 18% { transform: rotate(0deg); }
+          45%, 78% { transform: rotate(-90deg); }
+          100% { transform: rotate(0deg); }
+        }
       `}</style>
 
       {!assetsReady && (
-        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#060914] text-amber-200 gap-3">
-          <Sparkles size={32} className="text-amber-400 animate-pulse" />
-          <div
-            className="text-lg font-bold tracking-wide"
-            style={{fontFamily: THEME.displayFont}}>
-            පන්දම දල්වමින්...
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#060914] text-amber-100">
+          <div className="w-full max-w-sm rounded-2xl bg-gradient-to-b from-[#21130a] via-[#150c07] to-[#0d0805] border-2 border-amber-500/70 shadow-[0_0_50px_rgba(245,158,11,0.28)] p-5 sm:p-6 flex flex-col items-center text-center gap-3.5">
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-center shadow-inner">
+              <Sparkles size={28} className="text-amber-400 animate-pulse" />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <h1
+                className="text-xl sm:text-2xl font-extrabold text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-amber-400 to-orange-500"
+                style={{fontFamily: THEME.displayFont}}>
+                පන්දම දල්වමින්...
+              </h1>
+              <p className="text-[11px] sm:text-xs text-amber-100/80">
+                සියලු රූප හා ශබ්ද Cache වෙත සූදානම් කරමින් පවතී
+              </p>
+            </div>
+
+            {/* Smooth Progress Bar */}
+            <div className="w-full flex flex-col gap-1.5">
+              <div className="w-full h-3.5 rounded-full bg-black/60 border border-amber-500/40 overflow-hidden p-0.5">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-orange-600 via-amber-400 to-yellow-300 transition-all duration-200 shadow-[0_0_12px_rgba(251,191,36,0.7)]"
+                  style={{width: `${loadProgress}%`}}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-bold text-amber-300/90 px-0.5">
+                <span>
+                  සම්පත් {loadedCount}/{totalCount}
+                </span>
+                <span>{loadProgress}%</span>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -5895,18 +6236,18 @@ export default function App() {
           }`}
         />
 
-        {/* FLOATING RUSTIC PNG HUD OVERLAY (directly over the game canvas, no separate header bar) */}
+        {/* FLOATING RUSTIC PNG HUD OVERLAY (single clean responsive row on mobile landscape & desktop) */}
         {assetsReady && gameState.status === 'PLAYING' && (
-          <div className="absolute top-1.5 sm:top-2.5 inset-x-2 sm:inset-x-3 z-20 pointer-events-none flex items-start justify-between gap-2">
+          <div className="absolute top-1 sm:top-2 inset-x-1.5 sm:inset-x-3 z-20 pointer-events-none flex items-start justify-between gap-1 sm:gap-2">
             {/* Left & Center-Left HUD Blocks */}
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 md:gap-2 min-w-0">
               {/* 1. වගාව (Crop Health PNG Block) */}
               <div
-                className={`relative shrink-0 h-10 sm:h-12 md:h-14 aspect-[616/201] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
+                className={`relative shrink-0 h-8 [@media(min-width:768px)_and_(min-height:540px)]:h-12 lg:h-14 aspect-[616/201] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
                   hud.isCropAlert ? 'animate-pulse drop-shadow-[0_0_14px_rgba(239,68,68,0.9)]' : ''
                 }`}>
                 <img
-                  src="assets/images/ui/hud_crop_bar.png"
+                  src="assets/ui/hud_crop_bar.png"
                   alt="වගාව"
                   draggable={false}
                   className="w-full h-full object-contain pointer-events-none"
@@ -5925,7 +6266,7 @@ export default function App() {
                   />
                   <div className="absolute inset-x-0 top-0 h-[42%] bg-white/15 pointer-events-none" />
                   <span
-                    className="relative z-10 text-[10px] sm:text-xs md:text-sm font-extrabold text-amber-50 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
+                    className="relative z-10 text-[9px] [@media(min-width:768px)_and_(min-height:540px)]:text-xs lg:text-sm font-extrabold text-amber-50 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
                     style={{fontFamily: THEME.displayFont}}>
                     වගාව {cropPct}%
                   </span>
@@ -5934,7 +6275,7 @@ export default function App() {
 
               {/* 2. පන්දම (Torch Fuel PNG Block) */}
               <div
-                className={`relative shrink-0 h-10 sm:h-12 md:h-14 aspect-[612/196] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
+                className={`relative shrink-0 h-8 [@media(min-width:768px)_and_(min-height:540px)]:h-12 lg:h-14 aspect-[612/196] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
                   hud.isRefueling
                     ? 'drop-shadow-[0_0_14px_rgba(253,224,71,0.9)]'
                     : hud.isLowFuel
@@ -5942,7 +6283,7 @@ export default function App() {
                       : ''
                 }`}>
                 <img
-                  src="assets/images/ui/hud_torch_bar.png"
+                  src="assets/ui/hud_torch_bar.png"
                   alt="පන්දම"
                   draggable={false}
                   className="w-full h-full object-contain pointer-events-none"
@@ -5955,7 +6296,7 @@ export default function App() {
                   />
                   <div className="absolute inset-x-0 top-0 h-[42%] bg-white/15 pointer-events-none" />
                   <span
-                    className="relative z-10 text-[10px] sm:text-xs md:text-sm font-extrabold text-amber-50 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
+                    className="relative z-10 text-[9px] [@media(min-width:768px)_and_(min-height:540px)]:text-xs lg:text-sm font-extrabold text-amber-50 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
                     style={{fontFamily: THEME.displayFont}}>
                     පන්දම {fuelPct}%
                   </span>
@@ -5963,16 +6304,16 @@ export default function App() {
               </div>
 
               {/* 3. අලි වෙඩි (Ali Wedi PNG Block) */}
-              <div className="relative shrink-0 h-10 sm:h-12 md:h-14 aspect-[392/173] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]">
+              <div className="relative shrink-0 h-8 [@media(min-width:768px)_and_(min-height:540px)]:h-12 lg:h-14 aspect-[392/173] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]">
                 <img
-                  src="assets/images/ui/hud_wedi_badge.png"
+                  src="assets/ui/hud_wedi_badge.png"
                   alt="වෙඩි"
                   draggable={false}
                   className="w-full h-full object-contain pointer-events-none"
                 />
                 <div className="absolute left-[43%] right-[7%] top-[24%] bottom-[24%] flex items-center justify-center">
                   <span
-                    className="text-[10px] sm:text-xs md:text-sm font-extrabold text-amber-100 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
+                    className="text-[9px] [@media(min-width:768px)_and_(min-height:540px)]:text-xs lg:text-sm font-extrabold text-amber-100 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
                     style={{fontFamily: THEME.displayFont}}>
                     වෙඩි {hud.firecrackers}/{hud.maxFirecrackers}
                   </span>
@@ -5981,25 +6322,25 @@ export default function App() {
 
               {/* 4. අලි මන්තර (Mantra PNG Block) */}
               <div
-                className={`relative shrink-0 h-10 sm:h-12 md:h-14 aspect-[402/172] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
+                className={`relative shrink-0 h-8 [@media(min-width:768px)_and_(min-height:540px)]:h-12 lg:h-14 aspect-[402/172] select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] ${
                   hud.mantraInRange
                     ? 'animate-pulse drop-shadow-[0_0_16px_rgba(45,212,191,0.95)]'
                     : ''
                 }`}>
                 <img
-                  src="assets/images/ui/hud_mantra_badge.png"
+                  src="assets/ui/hud_mantra_badge.png"
                   alt="මන්තර"
                   draggable={false}
                   className="w-full h-full object-contain pointer-events-none"
                 />
                 <div className="absolute left-[42%] right-[7%] top-[22%] bottom-[22%] flex flex-col items-center justify-center leading-none">
                   <span
-                    className="text-[10px] sm:text-xs md:text-sm font-extrabold text-teal-100 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
+                    className="text-[9px] [@media(min-width:768px)_and_(min-height:540px)]:text-xs lg:text-sm font-extrabold text-teal-100 drop-shadow-[0_1.5px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
                     style={{fontFamily: THEME.displayFont}}>
                     මන්තර {hud.mantraCharges}/{hud.maxMantraCharges}
                   </span>
                   {!showTouchControls && (
-                    <span className="hidden sm:inline text-[9px] font-bold text-teal-300/90 drop-shadow">
+                    <span className="hidden [@media(min-width:768px)_and_(min-height:540px)]:inline text-[9px] font-bold text-teal-300/90 drop-shadow">
                       Q / F
                     </span>
                   )}
@@ -6010,7 +6351,7 @@ export default function App() {
               {hud.carryingSpeaker ? (
                 <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-fuchsia-950/90 border-2 border-fuchsia-300/80 text-fuchsia-100 text-[10px] sm:text-xs font-extrabold whitespace-nowrap shadow-[0_0_18px_rgba(232,121,249,0.55)]">
                   <img
-                    src="assets/images/rgb_party_speaker.png"
+                    src="assets/props/jbl_speaker.png"
                     alt="RGB Party Speaker"
                     className="h-5 w-auto object-contain shrink-0 drop-shadow-[0_0_6px_rgba(34,211,238,0.9)]"
                   />
@@ -6037,13 +6378,13 @@ export default function App() {
                 hud.usbCount > 0 && (
                   <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-950/90 border-2 border-cyan-300/80 text-cyan-100 text-[10px] sm:text-xs font-extrabold whitespace-nowrap animate-pulse shadow-[0_0_16px_rgba(34,211,238,0.5)]">
                     <img
-                      src="assets/images/sound_pen_drive.png"
+                      src="assets/props/usb_drive.png"
                       alt="USB Ready"
                       className="h-3 w-auto object-contain shrink-0"
                     />
                     <span className="text-cyan-300/80 max-[380px]:hidden">→</span>
                     <img
-                      src="assets/images/rgb_party_speaker.png"
+                      src="assets/props/jbl_speaker.png"
                       alt="House RGB Party Speaker"
                       className="h-4 w-auto object-contain shrink-0 drop-shadow-[0_0_4px_rgba(232,121,249,0.85)]"
                     />
@@ -6080,8 +6421,8 @@ export default function App() {
                 </div>
               )}
 
-              {/* 4b. දළ ගාන (Tusks Collected Counter Badge) */}
-              {(hud.level >= 2 || hud.tusksCollected > 0 || clearedLevels.includes(1)) && (
+              {/* 4b. දළ ගාන (Tusks Collected Counter Badge — Mission 2 only when සාටකේ is active) */}
+              {((hud.level === 2 && clearedLevels.includes(1)) || hud.tusksCollected > 0) && (
                 <div
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#2a170c]/95 border-2 border-amber-400/75 text-yellow-100 text-[11px] sm:text-xs md:text-sm font-extrabold whitespace-nowrap shadow-[0_4px_12px_rgba(0,0,0,0.85)]"
                   style={{fontFamily: THEME.displayFont}}>
@@ -6089,26 +6430,34 @@ export default function App() {
                   <span>දළ {hud.tusksCollected}</span>
                 </div>
               )}
+
+              {/* 4c. Carrying Bear Badge (Level 3) */}
+              {hud.carryingBear && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-950/95 border-2 border-amber-400 text-amber-100 text-[10px] sm:text-xs font-extrabold whitespace-nowrap animate-pulse shadow-[0_0_16px_rgba(245,158,11,0.55)]">
+                  <span>🐻 වලහා අතේ</span>
+                  <span className="hidden sm:inline text-yellow-300">(B / Q)</span>
+                </div>
+              )}
             </div>
 
             {/* Right HUD Group: Wave & Score Crest Banner + Wooden Shield Menu Button */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               {/* 5. මට්ටම / රැල්ල / ලකුණු (Wave & Score PNG Banner) */}
-              <div className="relative shrink-0 h-11 sm:h-[52px] md:h-[60px] aspect-[532/218] select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
+              <div className="relative shrink-0 h-9 [@media(min-width:768px)_and_(min-height:540px)]:h-[52px] lg:h-[60px] aspect-[532/218] select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)]">
                 <img
-                  src="assets/images/ui/hud_wave_banner.png"
+                  src="assets/ui/hud_wave_banner.png"
                   alt="මට්ටම සහ ලකුණු"
                   draggable={false}
                   className="w-full h-full object-contain pointer-events-none"
                 />
                 <div className="absolute left-[15%] right-[15%] top-[24%] bottom-[24%] flex flex-col items-center justify-center leading-tight">
                   <span
-                    className="text-[9px] sm:text-[11px] md:text-xs font-extrabold text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
+                    className="text-[8px] [@media(min-width:768px)_and_(min-height:540px)]:text-[11px] lg:text-xs font-extrabold text-amber-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] whitespace-nowrap"
                     style={{fontFamily: THEME.displayFont}}>
                     ම{hud.level}·රැ{hud.wave}/{hud.totalWaves} • {hud.levelShortName}
                   </span>
                   <span
-                    className="text-[11px] sm:text-sm md:text-base font-extrabold text-yellow-300 drop-shadow-[0_1.5px_3px_rgba(0,0,0,0.95)] whitespace-nowrap"
+                    className="text-[10px] [@media(min-width:768px)_and_(min-height:540px)]:text-sm lg:text-base font-extrabold text-yellow-300 drop-shadow-[0_1.5px_3px_rgba(0,0,0,0.95)] whitespace-nowrap"
                     style={{fontFamily: THEME.displayFont}}>
                     ලකුණු {gameState.score}
                   </span>
@@ -6116,7 +6465,21 @@ export default function App() {
               </div>
 
               {/* 6. මෙනුව (Wooden Shield Menu PNG Button) */}
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6124,9 +6487,9 @@ export default function App() {
                 }}
                 aria-label="ක්‍රීඩා මෙනුව"
                 title="මෙනුව"
-                className="pointer-events-auto relative shrink-0 h-10 sm:h-12 md:h-14 aspect-[189/210] cursor-pointer transition-transform hover:scale-105 active:scale-95 drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] focus:outline-none">
+                className="pointer-events-auto relative shrink-0 h-8 [@media(min-width:768px)_and_(min-height:540px)]:h-12 lg:h-14 aspect-[189/210] cursor-pointer transition-transform hover:scale-105 active:scale-95 drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] focus:outline-none">
                 <img
-                  src="assets/images/ui/hud_menu_btn.png"
+                  src="assets/ui/hud_menu_btn.png"
                   alt="මෙනුව"
                   draggable={false}
                   className="w-full h-full object-contain"
@@ -6147,25 +6510,6 @@ export default function App() {
             </div>
           )}
 
-        {/* Small non-blocking dismissible portrait rotate hint (never covers canvas or touch zones) */}
-        {assetsReady &&
-          isPortraitViewport &&
-          !isRotateHintDismissed &&
-          gameState.status === 'PLAYING' &&
-          !isGameMenuOpen &&
-          !isHowToPlayOpen && (
-            <button
-              type="button"
-              onClick={() => {
-                gameAudio.playCrispClick();
-                setIsRotateHintDismissed(true);
-              }}
-              className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900/85 border border-amber-400/40 text-amber-200/90 text-[10px] font-semibold shadow">
-              <RotateCw size={11} />
-              <span>පුළුල් දසුනට තිරය හරවන්න</span>
-              <X size={11} className="opacity-70" />
-            </button>
-          )}
       </div>
 
       {/* TWO-THUMB MOBILE TOUCH CONTROLS (sibling outside canvas; hidden automatically on mouse/keyboard) */}
@@ -6190,6 +6534,15 @@ export default function App() {
               style={{
                 bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
               }}>
+              {hud.carryingBear && (
+                <TapButton
+                  touch={touchRef}
+                  name="bear"
+                  className="min-w-[48px] min-h-[48px] w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 border-amber-300 bg-amber-800/95 text-amber-50 text-[10px] font-extrabold shadow-lg flex flex-col items-center justify-center leading-tight shrink-0 animate-pulse">
+                  <span className="text-base leading-none">🐻</span>
+                  <span>තබන්න</span>
+                </TapButton>
+              )}
               <TapButton
                 touch={touchRef}
                 name="mantra"
@@ -6233,146 +6586,229 @@ export default function App() {
           </div>
         )}
 
-      {/* START SCREEN OVERLAY */}
+      {/* START SCREEN OVERLAY (Zero-scroll responsive fit for all mobile portrait & landscape screens) */}
       {gameState.status === 'START' && !autoStartPending && assetsReady && (
         <MenuOverlay tone="neutral" zIndex={40}>
-          <div className="w-full max-w-md max-h-[calc(100dvh-16px)] overflow-y-auto flex flex-col items-center bg-[#101629] border-2 border-amber-500/70 rounded-2xl p-5 [@media(max-height:450px)]:p-3 gap-2.5 [@media(max-height:450px)]:gap-1.5 shadow-2xl">
-            <div className="[@media(max-height:450px)]:hidden flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-bold uppercase tracking-widest">
-              <Sparkles size={12} />
-              <span>රාත්‍රී 3ක හේන් රැකීම</span>
-            </div>
+          <div className="relative w-[min(96vw,calc(94dvh*1098/805),780px)] aspect-[1098/805] select-none drop-shadow-[0_20px_50px_rgba(0,0,0,0.92)]">
+            <img
+              src="assets/ui/start_screen_frame.png"
+              alt="පන්දම: රාත්‍රී පැල රැකීම"
+              draggable={false}
+              className="w-full h-full object-contain pointer-events-none"
+            />
 
-            <h1
-              className="text-3xl sm:text-4xl [@media(max-height:450px)]:text-2xl leading-tight font-extrabold text-center text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-amber-400 to-orange-500 drop-shadow"
-              style={{fontFamily: THEME.displayFont}}>
-              පන්දම: රාත්‍රී පැල රැකීම
-            </h1>
+            {/* Content cleanly aligned inside the carved dark-wood interior panel — zero scroll needed */}
+            <div className="absolute left-[15.5%] right-[15.5%] top-[37.5%] bottom-[13.5%] overflow-hidden flex flex-col items-center justify-between px-2 [@media(min-width:640px)_and_(min-height:520px)]:px-4 py-1 [@media(min-width:640px)_and_(min-height:520px)]:py-2 gap-1 [@media(min-width:640px)_and_(min-height:520px)]:gap-2">
+              {/* Title & Tagline */}
+              <div className="flex flex-col items-center text-center shrink-0">
+                <h1
+                  className="text-sm sm:text-xl md:text-3xl [@media(max-height:500px)]:text-sm leading-tight font-extrabold text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-amber-400 to-orange-500 drop-shadow-[0_3px_6px_rgba(0,0,0,0.95)]"
+                  style={{fontFamily: THEME.displayFont}}>
+                  පන්දම: රාත්‍රී පැල රැකීම
+                </h1>
+                <p className="hidden [@media(min-width:640px)_and_(min-height:560px)]:block text-[10px] md:text-xs text-amber-100/90 font-semibold drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                  රාත්‍රී 3ක හේන් රැකීම • අලුයම උදාවන තෙක් වගාවන් රැකගන්න
+                </p>
+              </div>
 
-            <p className="[@media(max-height:450px)]:hidden text-xs text-amber-100/90 text-center line-clamp-2">
-              ඔබේ පැල තෝරාගෙන රාත්‍රී රැළි 5 පුරාම අලුයම උදාවන තෙක් ගමේ වගාවන්
-              වල් අලින්ගෙන් ආරක්ෂා කරගන්න.
-            </p>
-
-            {/* 3-Card Map / Level Selector */}
-            <div className="w-full grid grid-cols-3 gap-1.5 sm:gap-2">
-              {LEVEL_CONFIGS.map((lvlCfg) => {
-                const isSelected = selectedLevel === lvlCfg.level;
-                const isCleared = clearedLevels.includes(lvlCfg.level);
-                const lvlBest = levelBestScores[lvlCfg.level] ?? 0;
-                return (
-                  <button
-                    key={lvlCfg.id}
-                    type="button"
-                    onClick={() => {
-                      gameAudio.playCrispClick();
-                      previewLevelOnStart(lvlCfg.level);
-                    }}
-                    className={`min-h-[48px] rounded-xl p-1.5 border text-left flex flex-col gap-1 transition-all ${
-                      isSelected
-                        ? 'bg-amber-500/20 border-amber-300 ring-2 ring-amber-400/45 shadow-lg'
-                        : 'bg-[#090d1b] border-slate-700/80 hover:border-amber-400/50 opacity-85 hover:opacity-100'
-                    }`}>
-                    <div className="relative w-full aspect-video rounded-lg overflow-hidden bg-slate-900 border border-white/10">
-                      <img
-                        src={lvlCfg.bgAssetPath}
-                        alt={lvlCfg.name}
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute top-0.5 left-1 px-1 py-0.2 rounded bg-slate-950/85 text-[9px] font-extrabold text-amber-200">
-                        රාත්‍රී {lvlCfg.level}
-                      </span>
-                      {isCleared && (
-                        <span
-                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-emerald-500/90 flex items-center justify-center"
-                          title="Cleared">
-                          <Star size={10} className="fill-slate-950 text-slate-950" />
+              {/* 3-Card Map / Level Selector */}
+              <div className="w-full grid grid-cols-3 gap-1 sm:gap-2 shrink-0">
+                {LEVEL_CONFIGS.map((lvlCfg) => {
+                  const isSelected = selectedLevel === lvlCfg.level;
+                  const isCleared = clearedLevels.includes(lvlCfg.level);
+                  const isUnlocked = isLevelUnlocked(lvlCfg.level, clearedLevels);
+                  const lvlBest = levelBestScores[lvlCfg.level] ?? 0;
+                  const hasSatakeHere =
+                    isUnlocked && lvlCfg.level === 2 && clearedLevels.includes(1);
+                  const hasBearHere =
+                    isUnlocked && lvlCfg.level === 3 && clearedLevels.includes(2);
+                  return (
+                    <button
+                      key={lvlCfg.id}
+                      type="button"
+                      onClick={() => {
+                        if (!isUnlocked) {
+                          gameAudio.playErrorBuzz();
+                          const prevLvl = Math.max(1, lvlCfg.level - 1);
+                          const prevName = getLevelConfig(prevLvl).name;
+                          setLockNotice(
+                            `මුලින්ම රාත්‍රී ${prevLvl} (${prevName}) ජයගන්න!`,
+                          );
+                          if (lockNoticeTimerRef.current !== null) {
+                            window.clearTimeout(lockNoticeTimerRef.current);
+                          }
+                          lockNoticeTimerRef.current = window.setTimeout(() => {
+                            setLockNotice('');
+                            lockNoticeTimerRef.current = null;
+                          }, 2400);
+                          return;
+                        }
+                        setLockNotice('');
+                        gameAudio.playCrispClick();
+                        previewLevelOnStart(lvlCfg.level);
+                      }}
+                      className={`rounded-lg sm:rounded-xl p-1 [@media(min-height:540px)]:sm:p-1.5 border text-left flex flex-col gap-0.5 transition-all ${
+                        !isUnlocked
+                          ? 'bg-black/60 border-slate-700/70 opacity-75 cursor-not-allowed'
+                          : isSelected
+                            ? 'bg-amber-500/25 border-amber-300 ring-2 ring-amber-400/50 shadow-[0_0_14px_rgba(251,191,36,0.35)]'
+                            : 'bg-black/45 border-amber-500/25 hover:border-amber-400/60 opacity-85 hover:opacity-100'
+                      }`}>
+                      <div className="relative w-full aspect-video [@media(max-height:460px)]:aspect-[21/9] rounded overflow-hidden bg-slate-900 border border-white/15">
+                        <img
+                          src={lvlCfg.bgAssetPath}
+                          alt={lvlCfg.name}
+                          className={`w-full h-full object-cover ${
+                            !isUnlocked ? 'grayscale brightness-50' : ''
+                          }`}
+                        />
+                        <span className="absolute top-0.5 left-0.5 px-1 rounded bg-black/80 text-[7px] sm:text-[9px] font-extrabold text-amber-200">
+                          රාත්‍රී {lvlCfg.level}
                         </span>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex flex-col">
-                      <span
-                        className="text-[11px] sm:text-xs font-extrabold text-amber-50 leading-tight truncate"
-                        style={{fontFamily: THEME.displayFont}}>
-                        {lvlCfg.name}
-                      </span>
-                      <div className="[@media(max-height:450px)]:hidden flex items-center justify-between gap-1 mt-0.5">
+                        {isCleared && (
+                          <span
+                            className="absolute top-0.5 right-0.5 w-3 h-3 sm:w-4 sm:h-4 rounded-full bg-emerald-500/95 flex items-center justify-center"
+                            title="ජයගත්තා">
+                            <Star size={8} className="fill-slate-950 text-slate-950" />
+                          </span>
+                        )}
+                        {!isUnlocked && (
+                          <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-0.5">
+                            <Lock size={12} className="text-amber-300 drop-shadow" />
+                            <span className="text-[7px] sm:text-[9px] font-extrabold text-amber-200">
+                              අගුළු දමා ඇත
+                            </span>
+                          </div>
+                        )}
+                        {hasSatakeHere && (
+                          <span
+                            className="absolute bottom-0.5 right-0.5 px-1 rounded bg-red-950/90 border border-amber-400/70 text-[7px] sm:text-[8px] font-extrabold text-amber-200"
+                            title="සාටකේ සක්‍රියයි">
+                            🧣 සාටකේ
+                          </span>
+                        )}
+                        {hasBearHere && (
+                          <span
+                            className="absolute bottom-0.5 right-0.5 px-1 rounded bg-amber-950/90 border border-amber-400/70 text-[7px] sm:text-[8px] font-extrabold text-amber-200"
+                            title="වලහා සක්‍රියයි">
+                            🐻 වලහා
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex items-center justify-between gap-1">
                         <span
-                          className={`text-[9px] font-bold px-1 py-0.2 rounded border truncate ${lvlCfg.badgeClass}`}>
-                          {lvlCfg.difficulty}
+                          className="text-[8px] sm:text-[11px] md:text-xs font-extrabold text-amber-50 leading-tight truncate drop-shadow"
+                          style={{fontFamily: THEME.displayFont}}>
+                          {lvlCfg.name}
                         </span>
                         {lvlBest > 0 && (
-                          <span className="text-[9px] font-bold text-amber-300/90 shrink-0">
+                          <span className="hidden [@media(min-width:640px)_and_(min-height:500px)]:inline text-[9px] font-bold text-yellow-300 shrink-0">
                             {lvlBest}
                           </span>
                         )}
                       </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active Selected Map Brief */}
-            <div className="[@media(max-height:450px)]:hidden w-full px-2.5 py-1.5 rounded-lg bg-[#090d1b]/90 border border-amber-500/25 text-[11px] text-amber-100/90 text-center">
-              <span className="font-bold text-amber-300">
-                රාත්‍රී {selectedLevel}: {getLevelConfig(selectedLevel).name}
-              </span>
-              {' — '}
-              <span>{getLevelConfig(selectedLevel).description}</span>
-            </div>
-
-            {/* Primary CTA ALWAYS visible without scroll */}
-            <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={initGame}
-                autoFocus
-                data-testid="start-button"
-                className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 hover:from-yellow-300 hover:to-amber-400 text-slate-950 font-extrabold text-base sm:text-lg [@media(max-height:450px)]:text-sm shadow-lg transition-all flex items-center justify-center gap-2">
-                <Play size={20} />
-                <span>රාත්‍රී මුරය අරඹන්න</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  gameAudio.playCrispClick();
-                  setIsHowToPlayOpen(true);
-                }}
-                className="w-full min-h-[48px] px-4 py-2 [@media(max-height:450px)]:py-2 rounded-full bg-slate-800 hover:bg-slate-700 border border-amber-400/50 text-amber-100 font-bold text-sm [@media(max-height:450px)]:text-sm transition-colors flex items-center justify-center gap-2">
-                <HelpCircle size={18} />
-                <span>ක්‍රීඩා කරන ආකාරය</span>
-              </button>
-            </div>
-
-            {/* Compact Control Guide & Local Best Stats (hidden on short landscape to guarantee zero scroll) */}
-            <div className="[@media(max-height:450px)]:hidden w-full bg-[#090d1b] border border-amber-500/25 rounded-xl p-2.5 flex flex-col gap-1 text-[11px] text-slate-200">
-              <div className="flex justify-between gap-2">
-                <span className="text-amber-300 font-bold">ගමන් කිරීම</span>
-                <span className="text-right">WASD / ඊතල + මවුසය (හෝ Touch)</span>
+                    </button>
+                  );
+                })}
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-amber-300 font-bold">පන්දම / අලි වෙඩි</span>
-                <span className="text-right">Left Click / Space • Right Click / E</span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-teal-300 font-bold flex items-center gap-1">
-                  <MantraScrollIcon className="w-4 h-2.5 shrink-0" />
-                  <span>මන්තර / ස්පීකර්</span>
-                </span>
-                <span className="text-right">අලියා ළඟ Q / F • USB පැලට ගෙනෙන්න</span>
-              </div>
-            </div>
 
-            {(bestScore > 0 || nightsSurvived > 0) && (
-              <div className="[@media(max-height:450px)]:hidden w-full flex items-center justify-center gap-4 text-xs font-bold text-amber-200/90">
-                <span className="flex items-center gap-1">
-                  <Trophy size={13} className="text-yellow-400" />
-                  හොඳම ලකුණු: {bestScore}
-                </span>
-                <span>රැකගත් රාත්‍රී: {nightsSurvived}</span>
+              {/* Active Selected Map Brief (or Locked Mission Notice) */}
+              <div
+                className={`${
+                  lockNotice
+                    ? 'block'
+                    : 'hidden [@media(min-width:640px)_and_(min-height:540px)]:block'
+                } w-full px-2 py-0.5 sm:py-1 rounded-lg border text-[9px] sm:text-[10px] md:text-[11px] text-center leading-snug shrink-0 ${
+                  lockNotice
+                    ? 'bg-red-950/85 border-red-400/70 text-red-100 font-bold'
+                    : 'bg-black/40 border-amber-400/25 text-amber-100/95'
+                }`}>
+                {lockNotice ? (
+                  <span>🔒 {lockNotice}</span>
+                ) : (
+                  <>
+                    <span className="font-extrabold text-amber-300">
+                      රාත්‍රී {selectedLevel}: {getLevelConfig(selectedLevel).name}
+                    </span>
+                    {' — '}
+                    <span>{getLevelConfig(selectedLevel).description}</span>
+                    {selectedLevel === 2 && clearedLevels.includes(1) && (
+                      <span className="ml-1.5 text-amber-300 font-extrabold">
+                        (🧣 සාටකේ සක්‍රියයි)
+                      </span>
+                    )}
+                    {selectedLevel === 3 && clearedLevels.includes(2) && (
+                      <span className="ml-1.5 text-amber-300 font-extrabold">
+                        (🐻 වලහා සක්‍රියයි)
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Primary CTA Buttons (Always visible without scroll) */}
+              <div className="w-full grid grid-cols-2 gap-1.5 sm:gap-2.5 shrink-0">
+                {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
               </div>
             )}
+
+            <button
+                  type="button"
+                  onClick={initGame}
+                  autoFocus
+                  data-testid="start-button"
+                  className="w-full min-h-[28px] sm:min-h-[38px] md:min-h-[42px] px-2 sm:px-4 py-1 sm:py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:from-yellow-300 hover:via-amber-400 hover:to-orange-400 text-slate-950 font-extrabold text-[10px] sm:text-sm md:text-base shadow-[0_0_20px_rgba(245,158,11,0.45)] transition-all active:scale-[0.97] flex items-center justify-center gap-1 whitespace-nowrap">
+                  <Play size={14} className="shrink-0" />
+                  <span>රාත්‍රී මුරය අරඹන්න</span>
+                </button>
+
+                {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
+                  type="button"
+                  onClick={() => {
+                    gameAudio.playCrispClick();
+                    setIsHowToPlayOpen(true);
+                  }}
+                  className="w-full min-h-[28px] sm:min-h-[38px] md:min-h-[42px] px-2 sm:px-4 py-1 sm:py-1.5 rounded-full bg-[#1a0f08]/90 hover:bg-[#2a180d] border border-amber-400/55 text-amber-100 font-bold text-[10px] sm:text-sm md:text-base transition-all active:scale-[0.97] flex items-center justify-center gap-1 whitespace-nowrap">
+                  <HelpCircle size={13} className="shrink-0" />
+                  <span>ක්‍රීඩා කරන ආකාරය</span>
+                </button>
+              </div>
+
+              {/* Best Score & Nights Survived Footer */}
+              {(bestScore > 0 || nightsSurvived > 0) && (
+                <div className="hidden [@media(min-width:640px)_and_(min-height:560px)]:flex w-full items-center justify-center gap-4 text-[10px] md:text-xs font-extrabold text-amber-200/95 drop-shadow shrink-0">
+                  <span className="flex items-center gap-1">
+                    <Trophy size={12} className="text-yellow-400" />
+                    හොඳම ලකුණු: {bestScore}
+                  </span>
+                  <span>රැකගත් රාත්‍රී: {nightsSurvived}</span>
+                </div>
+              )}
+            </div>
           </div>
         </MenuOverlay>
       )}
@@ -6388,6 +6824,20 @@ export default function App() {
             </h2>
 
             {/* Full-width primary Resume CTA */}
+            {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
             <button
               type="button"
               autoFocus
@@ -6402,7 +6852,21 @@ export default function App() {
 
             {/* 2-Column Secondary Grid (<= 4 rows total including Resume, fits 800x360 cleanly) */}
             <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:450px)]:gap-1.5">
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   const nextMuted = gameAudio.toggleMute();
@@ -6414,7 +6878,21 @@ export default function App() {
                 <span>ශබ්ද: {sfxMuted ? 'අක්‍රියයි' : 'සක්‍රියයි'}</span>
               </button>
 
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6425,7 +6903,21 @@ export default function App() {
                 <span>සංගීතය: {musicMuted ? 'අක්‍රියයි' : 'සක්‍රියයි'}</span>
               </button>
 
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6440,7 +6932,21 @@ export default function App() {
                 <span>සහාය: {assistOn ? 'සක්‍රියයි' : 'අක්‍රියයි'}</span>
               </button>
 
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6451,7 +6957,21 @@ export default function App() {
                 <span>ක්‍රීඩා කරන ආකාරය</span>
               </button>
 
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6463,7 +6983,21 @@ export default function App() {
                 <span>මට්ටම යළි අරඹන්න</span>
               </button>
 
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6534,6 +7068,20 @@ export default function App() {
               </div>
             </div>
 
+            {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
             <button
               type="button"
               autoFocus
@@ -6549,12 +7097,12 @@ export default function App() {
         </MenuOverlay>
       )}
 
-      {/* GAME OVER OVERLAY (Custom Rustic Bamboo & Wood Frame with Chill Sunglass Elephant + Slumped Watchman) */}
+      {/* GAME OVER OVERLAY (Custom Rustic Bamboo & Wood Frame — fits all screens with zero scroll) */}
       {gameState.status === 'GAME_OVER' && (
         <MenuOverlay tone="danger" zIndex={50}>
-          <div className="relative w-[min(95vw,760px)] max-h-[92dvh] aspect-[1115/659] select-none drop-shadow-[0_18px_45px_rgba(0,0,0,0.92)]">
+          <div className="relative w-[min(95vw,calc(92dvh*1115/659),760px)] aspect-[1115/659] select-none drop-shadow-[0_18px_45px_rgba(0,0,0,0.92)]">
             <img
-              src="assets/images/ui/game_over_frame.png"
+              src="assets/ui/game_over_frame.png"
               alt="හේන ඉවරයි — ක්‍රීඩාව අවසන්"
               draggable={false}
               className="w-full h-full object-contain pointer-events-none"
@@ -6610,7 +7158,21 @@ export default function App() {
 
               {/* Action Buttons */}
               <div className="w-full grid grid-cols-2 gap-1.5 sm:gap-2.5">
-                <button
+                {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                   type="button"
                   autoFocus
                   data-testid="start-button"
@@ -6620,7 +7182,21 @@ export default function App() {
                   <span>නැවත උත්සාහ කරන්න</span>
                 </button>
 
-                <button
+                {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                   type="button"
                   onClick={() => {
                     gameAudio.playCrispClick();
@@ -6658,8 +7234,36 @@ export default function App() {
                   🧣 නව හැකියාවක් විවෘත විය: සාටකේ!
                 </div>
                 <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
-                  2වන මට්ටමේ සිට කලාතුරකින් මතුවන <strong>සාටකේ</strong> බෙල්ලේ දාගෙන
+                  2වන මට්ටමේදී (වැව් ඉවුරේ කුඹුර) කලාතුරකින් මතුවන <strong>සාටකේ</strong> බෙල්ලේ දාගෙන
                   දළ ඇතුන් අසලට ගිය විගස උන් බිය වී දළ අතුරුදන් වේ!
+                </p>
+              </div>
+            )}
+
+            {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
                 </p>
               </div>
             )}
@@ -6669,7 +7273,16 @@ export default function App() {
               autoFocus
               data-testid="start-button"
               onClick={() => {
-                const nextLevel = Math.min(totalLevels, gameState.level + 1);
+                const activeLvl = gameState.level;
+                if (!clearedLevelsRef.current.includes(activeLvl)) {
+                  const nextCleared = [...clearedLevelsRef.current, activeLvl].sort(
+                    (a, b) => a - b,
+                  );
+                  clearedLevelsRef.current = nextCleared;
+                  writeClearedLevels(nextCleared);
+                  setClearedLevels(nextCleared);
+                }
+                const nextLevel = Math.min(totalLevels, activeLvl + 1);
                 startRun(nextLevel, gameState.score);
               }}
               className="w-full min-h-[48px] px-4 py-2.5 [@media(max-height:450px)]:py-2 rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-extrabold text-base [@media(max-height:450px)]:text-sm shadow-lg transition-colors flex items-center justify-center gap-2">
@@ -6681,7 +7294,21 @@ export default function App() {
             </button>
 
             <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:450px)]:gap-1.5">
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6692,7 +7319,21 @@ export default function App() {
                 <span>යළි ක්‍රීඩා කරන්න</span>
               </button>
 
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6733,7 +7374,21 @@ export default function App() {
             </p>
 
             <div className="w-full grid grid-cols-1 [@media(max-height:450px)]:grid-cols-2 gap-2">
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 autoFocus
                 data-testid="start-button"
@@ -6743,7 +7398,21 @@ export default function App() {
                 <span>නැවත ක්‍රීඩා කරන්න</span>
               </button>
 
-              <button
+              {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
                 type="button"
                 onClick={() => {
                   gameAudio.playCrispClick();
@@ -6764,6 +7433,148 @@ export default function App() {
           </div>
         </MenuOverlay>
       )}
+      {/* MOBILE PORTRAIT ROTATE POPUP (Custom Rustic Bamboo PNG Frame + Fullscreen/Orientation Lock) */}
+      {assetsReady &&
+        showTouchControls &&
+        isPortraitViewport &&
+        !isRotateHintDismissed && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[70] flex items-center justify-center p-2 bg-[#050812]/90 backdrop-blur-md">
+            <div className="relative w-[min(94vw,calc(90dvh*1015/614),560px)] aspect-[1015/614] select-none drop-shadow-[0_18px_45px_rgba(0,0,0,0.92)]">
+              <img
+                src="assets/ui/rotate_popup_frame.png"
+                alt="දුරකථනය හරස් අතට හරවන්න"
+                draggable={false}
+                className="w-full h-full object-contain pointer-events-none"
+              />
+
+              <div className="absolute left-[19.5%] right-[19.5%] top-[23%] bottom-[20%] flex flex-col items-center justify-between text-center px-2 py-1">
+                {/* Animated 90-degree rotating phone illustration */}
+                <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-black/35 border border-amber-400/40 flex items-center justify-center shadow-inner shrink-0">
+                  <svg
+                    viewBox="0 0 48 64"
+                    className="w-7 h-8 sm:w-8 sm:h-10 text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)]"
+                    style={{animation: 'phoneRotate90 2.2s ease-in-out infinite'}}
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    aria-hidden="true">
+                    <rect
+                      x="8"
+                      y="4"
+                      width="32"
+                      height="56"
+                      rx="6"
+                      fill="#1e120a"
+                      stroke="currentColor"
+                      strokeWidth="3"
+                    />
+                    <rect
+                      x="12"
+                      y="10"
+                      width="24"
+                      height="40"
+                      rx="2"
+                      fill="#f59e0b"
+                      fillOpacity="0.22"
+                    />
+                    <circle cx="24" cy="54.5" r="2" fill="currentColor" />
+                  </svg>
+                  <RotateCw
+                    size={13}
+                    className="absolute -bottom-1 -right-1 p-0.5 rounded-full bg-[#170d07] text-amber-300 border border-amber-400/60"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-0.5">
+                  <h2
+                    className="text-sm sm:text-lg font-extrabold text-transparent bg-clip-text bg-gradient-to-b from-yellow-200 via-amber-300 to-orange-400 leading-tight drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+                    style={{fontFamily: THEME.displayFont}}>
+                    දුරකථනය හරස් අතට හරවන්න
+                  </h2>
+                  <p className="text-[9px] sm:text-xs text-amber-100/90 leading-snug drop-shadow">
+                    හොඳම දසුනට Landscape (හරස්) අතට හරවන්න.
+                  </p>
+                </div>
+
+                <div className="w-full flex flex-col items-center gap-1">
+                  {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
+                    type="button"
+                    onClick={async () => {
+                      gameAudio.playCrispClick();
+                      try {
+                        const el = document.documentElement as HTMLElement & {
+                          webkitRequestFullscreen?: () => Promise<void>;
+                        };
+                        if (!document.fullscreenElement) {
+                          if (el.requestFullscreen) {
+                            await el.requestFullscreen();
+                          } else if (el.webkitRequestFullscreen) {
+                            await el.webkitRequestFullscreen();
+                          }
+                        }
+                      } catch {
+                        // Ignore fullscreen rejection on unsupported browsers (e.g. iOS Safari)
+                      }
+                      try {
+                        const ori = screen.orientation as ScreenOrientation & {
+                          lock?: (o: string) => Promise<void>;
+                        };
+                        if (ori && typeof ori.lock === 'function') {
+                          await ori.lock('landscape');
+                        }
+                      } catch {
+                        // Fallback: browser requires manual physical rotation
+                      }
+                    }}
+                    className="w-full min-h-[34px] sm:min-h-[40px] px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-amber-500 hover:from-yellow-300 hover:to-amber-400 text-slate-950 font-extrabold text-[11px] sm:text-sm shadow-[0_0_18px_rgba(245,158,11,0.45)] transition-all active:scale-[0.97] flex items-center justify-center gap-1.5 whitespace-nowrap">
+                    <RotateCw size={14} className="shrink-0" />
+                    <span>තිරය හරවන්න / Fullscreen</span>
+                  </button>
+
+                  {gameState.level === 2 && (
+              <div className="w-full px-3 py-2.5 rounded-xl bg-gradient-to-r from-amber-950/90 via-orange-950/85 to-amber-950/90 border-2 border-amber-400/75 text-center shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                <div
+                  className="text-sm sm:text-base font-extrabold text-amber-300"
+                  style={{fontFamily: THEME.displayFont}}>
+                  🐻 නව හැකියාවක් විවෘත විය: වලහා!
+                </div>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-amber-100/95 font-medium">
+                  3වන මට්ටමේදී (මහ කැලෑ හේන) කලාතුරකින් මතුවන <strong>වලහා</strong> අතට
+                  ගෙන කැමති තැනක තබන්න — අලි 2කු කෑ ගසා පලවා හරියි!
+                </p>
+              </div>
+            )}
+
+            <button
+                    type="button"
+                    onClick={() => {
+                      gameAudio.playCrispClick();
+                      setIsRotateHintDismissed(true);
+                    }}
+                    className="text-[10px] sm:text-xs font-bold text-amber-200/80 hover:text-amber-100 underline underline-offset-4">
+                    හරවන්නේ නැතුව ක්‍රීඩා කරන්න
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 }

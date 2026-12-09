@@ -648,6 +648,41 @@ interface Beat {
   now: number;
 }
 
+const ASSET_CACHE_NAME = 'thaniya-go-assets-v1';
+
+/**
+ * Fetches a local/CORS-safe asset via the browser Cache API so first-time
+ * downloads are persisted across reloads and subsequent loads are instant.
+ */
+export async function fetchWithPersistentCache(
+  url: string,
+): Promise<Response | null> {
+  if (typeof fetch !== 'function') return null;
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const cache = await window.caches.open(ASSET_CACHE_NAME);
+      const hit = await cache.match(url);
+      if (hit && hit.ok) {
+        return hit;
+      }
+      const res = await fetch(url);
+      if (res.ok) {
+        void cache.put(url, res.clone()).catch(() => {});
+        return res;
+      }
+      return null;
+    }
+  } catch {
+    // Fall back to direct fetch if Cache API is blocked/unavailable
+  }
+  try {
+    const res = await fetch(url);
+    return res.ok ? res : null;
+  } catch {
+    return null;
+  }
+}
+
 class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -731,9 +766,9 @@ class GameAudio {
     const ctx = this.ensure();
     if (!ctx || typeof fetch !== 'function') return null;
 
-    const promise = fetch(url)
+    const promise = fetchWithPersistentCache(url)
       .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res) throw new Error(`Failed to fetch ${url}`);
         return res.arrayBuffer();
       })
       .then((arr) => ctx.decodeAudioData(arr))
@@ -2089,58 +2124,137 @@ export interface SpriteConfig {
  * call `ctx.getImageData()`, wrap it in `try / catch` and fall back to raw `ctx.drawImage()`
  * in case an external asset fell back to `no-cors` loading.
  */
-export function useAssets(manifest: Record<string, string>) {
+export function useAssets(
+  manifest: Record<string, string>,
+  extraWarmUrls: ReadonlyArray<string> = [],
+) {
   const [assets, setAssets] = useState<Record<string, HTMLImageElement | null>>(
     {},
   );
   const [isReady, setIsReady] = useState(false);
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [totalCount, setTotalCount] = useState(
+    () => Object.keys(manifest).length + extraWarmUrls.length,
+  );
 
-  // Stringify the manifest to prevent infinite re-renders if an inline object is passed
+  // Stringify inputs to prevent infinite re-renders if inline objects/arrays are passed
   const manifestStr = JSON.stringify(manifest);
+  const extraStr = JSON.stringify(extraWarmUrls);
 
   useEffect(() => {
+    let cancelled = false;
     const currentManifest = JSON.parse(manifestStr) as Record<string, string>;
-    const urls = Object.entries(currentManifest);
-    if (urls.length === 0) {
+    const warmUrls = JSON.parse(extraStr) as string[];
+    const entries = Object.entries(currentManifest);
+    const total = entries.length + warmUrls.length;
+    setTotalCount(total);
+    setLoadedCount(0);
+
+    if (total === 0) {
       setIsReady(true);
       return;
     }
 
-    let loadedCount = 0;
+    let completed = 0;
     const loadedAssets: Record<string, HTMLImageElement | null> = {};
+    const objectUrlsToRevoke: string[] = [];
 
-    urls.forEach(([id, url]) => {
+    const markOneDone = () => {
+      if (cancelled) return;
+      completed += 1;
+      setLoadedCount(completed);
+      if (completed >= total) {
+        setAssets({...loadedAssets});
+        setIsReady(true);
+      }
+    };
+
+    const loadImageFromSrc = (
+      id: string,
+      src: string,
+      fallbackUrl?: string,
+    ) => {
       const img = new Image();
-      let retriedWithoutCors = false;
-      img.crossOrigin = 'anonymous';
+      let retried = false;
+      if (!src.startsWith('blob:')) {
+        img.crossOrigin = 'anonymous';
+      }
       img.onload = () => {
-        loadedAssets[id] = img; // Keyed by manifest ID for easy lookup
-        loadedCount++;
-        if (loadedCount === urls.length) {
-          setAssets(loadedAssets);
-          setIsReady(true);
+        const finish = () => {
+          loadedAssets[id] = img;
+          markOneDone();
+        };
+        if (typeof img.decode === 'function') {
+          img.decode().then(finish).catch(finish);
+        } else {
+          finish();
         }
       };
       img.onerror = () => {
-        if (!retriedWithoutCors) {
-          retriedWithoutCors = true;
+        if (!retried && fallbackUrl) {
+          retried = true;
           img.removeAttribute('crossorigin');
-          img.src = url;
+          img.src = fallbackUrl;
           return;
         }
-        console.warn(`[AssetPreloader] Failed to load asset: ${id} at ${url}`);
-        loadedAssets[id] = null;
-        loadedCount++;
-        if (loadedCount === urls.length) {
-          setAssets(loadedAssets);
-          setIsReady(true);
+        if (!retried && !src.startsWith('blob:')) {
+          retried = true;
+          img.removeAttribute('crossorigin');
+          img.src = src;
+          return;
         }
+        console.warn(`[AssetPreloader] Failed to load asset: ${id} at ${src}`);
+        loadedAssets[id] = null;
+        markOneDone();
       };
-      img.src = url;
-    });
-  }, [manifestStr]);
+      img.src = src;
+    };
 
-  return {assets, isReady};
+    entries.forEach(([id, url]) => {
+      const isRelativeLocal = !/^https?:\/\//i.test(url);
+      if (isRelativeLocal) {
+        void fetchWithPersistentCache(url)
+          .then((res) => (res ? res.blob() : null))
+          .then((blob) => {
+            if (cancelled) return;
+            if (blob && blob.size > 0) {
+              const objUrl = URL.createObjectURL(blob);
+              objectUrlsToRevoke.push(objUrl);
+              loadImageFromSrc(id, objUrl, url);
+            } else {
+              loadImageFromSrc(id, url);
+            }
+          })
+          .catch(() => {
+            if (!cancelled) loadImageFromSrc(id, url);
+          });
+      } else {
+        loadImageFromSrc(id, url);
+      }
+    });
+
+    warmUrls.forEach((url) => {
+      void fetchWithPersistentCache(url).finally(() => {
+        markOneDone();
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      objectUrlsToRevoke.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // Ignore
+        }
+      });
+    };
+  }, [manifestStr, extraStr]);
+
+  const progress =
+    totalCount > 0 ? Math.min(100, Math.round((loadedCount / totalCount) * 100)) : 100;
+
+  return {assets, isReady, progress, loadedCount, totalCount};
 }
 
 /**

@@ -702,13 +702,13 @@ export const CONFIG = {
     group: 'ASSETS',
   },
   assetRgbSpeakerDockWidth: {
-    value: 42,
+    value: 28,
     type: 'number',
     label: 'RGB Party Speaker Dock Width',
     group: 'ASSETS',
   },
   assetRgbSpeakerDockHeight: {
-    value: Math.round(42 / (400 / 812)),
+    value: Math.round(28 / (400 / 812)),
     type: 'number',
     label: 'RGB Party Speaker Dock Height',
     group: 'ASSETS',
@@ -920,7 +920,7 @@ export const LEVEL_CONFIGS: ReadonlyArray<LevelConfig> = [
     description:
       'උතුරු හා දෙපස කැලෑ මායිම්වලින් එන වල් අලින්ගෙන් හේනේ වගා කොටස් 3 ආරක්ෂා කරන්න.',
     bgAssetKey: 'bg_chena',
-    bgAssetPath: 'assets/images/chena_clearing_bg.png',
+    bgAssetPath: 'assets/backgrounds/chena_clearing.png',
     accentColor: '#ff9f1c',
     badgeClass: 'text-amber-300 border-amber-400/50 bg-amber-500/15',
     fuelDrainMultiplier: 1.0,
@@ -975,7 +975,7 @@ export const LEVEL_CONFIGS: ReadonlyArray<LevelConfig> = [
     description:
       'වැව් ඉවුර අසල වගා කොටස් 4 රකින්න. වැව් සුළඟට පන්දම් තෙල් ඉක්මනින් අවසන් වන අතර 2වන රැල්ලේ සිට තනියන් පැමිණේ.',
     bgAssetKey: 'bg_lakeside',
-    bgAssetPath: 'assets/images/lakeside_paddy_bg.png',
+    bgAssetPath: 'assets/backgrounds/lakeside_paddy.png',
     accentColor: '#38bdf8',
     badgeClass: 'text-sky-300 border-sky-400/50 bg-sky-500/15',
     fuelDrainMultiplier: 1.22,
@@ -1087,7 +1087,7 @@ export const LEVEL_CONFIGS: ReadonlyArray<LevelConfig> = [
     description:
       'සිව් දෙසින්ම කැලෑ මංපෙත් ඔස්සේ එන අලි රංචු, ඝන අඳුර සහ තනියන් රැළෙන් මැද පැල රැකගන්න.',
     bgAssetKey: 'bg_jungle',
-    bgAssetPath: 'assets/images/jungle_grove_bg.png',
+    bgAssetPath: 'assets/backgrounds/jungle_grove.png',
     accentColor: '#34d399',
     badgeClass: 'text-emerald-300 border-emerald-400/50 bg-emerald-500/15',
     fuelDrainMultiplier: 1.12,
