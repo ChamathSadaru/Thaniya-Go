@@ -259,11 +259,18 @@ export function FloatingStick({
         const dx = e.clientX - origin.current.x;
         const dy = axis === 'x' ? 0 : e.clientY - origin.current.y;
         const len = Math.hypot(dx, dy);
-        const k = len > radius ? radius / len : 1;
-        touch.current.stickX = (dx * k) / radius;
-        touch.current.stickY = (dy * k) / radius;
+        const safeRadius = Math.max(36, radius);
+        const norm = len > 0 ? Math.min(1, len / safeRadius) : 0;
+        const dirX = len > 0 ? dx / len : 0;
+        const dirY = len > 0 ? dy / len : 0;
+        touch.current.stickX = dirX * norm;
+        touch.current.stickY = dirY * norm;
         if (knobRef.current) {
-          knobRef.current.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+          // Keep visual knob neatly inside the 112px ring even when logical drag radius is wider
+          const visualRadius = Math.min(safeRadius, 46);
+          const vx = dirX * norm * visualRadius;
+          const vy = dirY * norm * visualRadius;
+          knobRef.current.style.transform = `translate(${vx}px, ${vy}px)`;
         }
       }}
       onPointerUp={release}
@@ -271,12 +278,24 @@ export function FloatingStick({
       onLostPointerCapture={release}>
       <div
         ref={baseRef}
-        className="absolute -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full border-2 border-amber-300/70 bg-slate-950/55 opacity-60 shadow-lg transition-opacity duration-100"
+        className="absolute -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full opacity-75 drop-shadow-[0_6px_14px_rgba(0,0,0,0.8)] transition-opacity duration-100"
         style={{left: '50%', top: '50%'}}>
+        <img
+          src="assets/ui/joystick_base.webp"
+          alt=""
+          draggable={false}
+          className="w-full h-full object-contain pointer-events-none select-none"
+        />
         <div
           ref={knobRef}
-          className="absolute left-1/2 top-1/2 -ml-6 -mt-6 w-12 h-12 rounded-full bg-amber-300/85 border-2 border-amber-100 shadow-md"
-        />
+          className="absolute left-1/2 top-1/2 -ml-6 -mt-6 w-12 h-12 rounded-full drop-shadow-[0_4px_8px_rgba(0,0,0,0.85)]">
+          <img
+            src="assets/ui/joystick_knob.webp"
+            alt=""
+            draggable={false}
+            className="w-full h-full object-contain pointer-events-none select-none"
+          />
+        </div>
       </div>
     </div>
   );

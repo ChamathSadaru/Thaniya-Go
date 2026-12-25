@@ -31,9 +31,9 @@
       "name": "playerMaxSpeed",
       "type": "number",
       "label": "Watchman Move Speed",
-      "default": 310,
-      "min": 200,
-      "max": 460,
+      "default": 255,
+      "min": 180,
+      "max": 420,
       "step": 10
     },
     {
@@ -77,7 +77,7 @@
     "maxCropHealth": 100,
     "maxTorchFuel": 100,
     "fuelDrainPerSec": 3.2,
-    "playerMaxSpeed": 310,
+    "playerMaxSpeed": 255,
     "torchWaveFear": 42,
     "firecrackerBlastRadius": 235,
     "regularElephantSpeed": 64,

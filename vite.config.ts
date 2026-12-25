@@ -12,6 +12,13 @@ function copyAssetsPlugin() {
       if (fs.existsSync(src)) {
         fs.cpSync(src, dest, {recursive: true});
       }
+      for (const file of ['manifest.webmanifest', 'sw.js']) {
+        const fileSrc = path.resolve(__dirname, file);
+        const fileDest = path.resolve(__dirname, 'dist', file);
+        if (fs.existsSync(fileSrc)) {
+          fs.copyFileSync(fileSrc, fileDest);
+        }
+      }
     },
   };
 }

@@ -1,0 +1,23 @@
+{
+  "name": "පන්දම: රාත්‍රී පැල රැකීම — Thaniya-Go",
+  "short_name": "පන්දම",
+  "description": "රාත්‍රී 3ක හේන් රැකීම — අලුයම උදාවන තෙක් වල් අලින්ගෙන් වගාවන් රැකගන්න!",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#060914",
+  "theme_color": "#060914",
+  "icons": [
+    {
+      "src": "assets/ui/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/ui/app_icon.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any maskable"
+    }
+  ]
+}

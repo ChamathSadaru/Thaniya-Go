@@ -648,7 +648,7 @@ interface Beat {
   now: number;
 }
 
-const ASSET_CACHE_NAME = 'thaniya-go-assets-v1';
+const ASSET_CACHE_NAME = 'thaniya-go-assets-v2';
 
 /**
  * Fetches a local/CORS-safe asset via the browser Cache API so first-time
@@ -707,6 +707,7 @@ class GameAudio {
   private static readonly MANTRA_SFX_URL = 'assets/sfx/mantharaya.mp3';
   private static readonly USB_SPEAKER_SFX_URL = 'assets/sfx/usb_sound.mp3';
   private static readonly GAME_OVER_SFX_URL = 'assets/sfx/game_over.mp3';
+  private static readonly BEAR_SFX_URL = 'assets/sfx/bear.mp3';
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -1270,6 +1271,56 @@ class GameAudio {
         dur: 0.16,
         gain: 0.1,
       });
+    });
+  }
+
+  /**
+   * Suspends or resumes the underlying AudioContext so active SFX (including mantharaya.mp3)
+   * stay cleanly synchronized when the Game Menu / How-To-Play pauses gameplay.
+   */
+  setAudioPaused(paused: boolean): void {
+    if (!this.ctx) return;
+    try {
+      if (paused && this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      } else if (!paused && this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore audio context state errors
+    }
+  }
+
+  /**
+   * Plays custom assets/sfx/bear.mp3 when a placed bear roars to scare away elephants.
+   */
+  playBearRoar(): void {
+    const b = this.begin();
+    if (!b) return;
+    const {ctx, out} = b;
+    const playBuffer = (buf: AudioBuffer) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(1.0, Math.max(0, ctx.currentTime));
+      src.connect(g);
+      g.connect(out);
+      src.onended = () => {
+        try {
+          g.disconnect();
+        } catch {
+          // Ignore
+        }
+      };
+      src.start(0);
+    };
+    const cached = this.audioBuffers.get(GameAudio.BEAR_SFX_URL);
+    if (cached) {
+      playBuffer(cached);
+      return;
+    }
+    void this.loadAudioBuffer(GameAudio.BEAR_SFX_URL).then((buf) => {
+      if (buf) playBuffer(buf);
     });
   }
 
@@ -2127,6 +2178,8 @@ export interface SpriteConfig {
 export function useAssets(
   manifest: Record<string, string>,
   extraWarmUrls: ReadonlyArray<string> = [],
+  lazyManifest: Record<string, string> = {},
+  lazyWarmUrls: ReadonlyArray<string> = [],
 ) {
   const [assets, setAssets] = useState<Record<string, HTMLImageElement | null>>(
     {},
@@ -2140,6 +2193,8 @@ export function useAssets(
   // Stringify inputs to prevent infinite re-renders if inline objects/arrays are passed
   const manifestStr = JSON.stringify(manifest);
   const extraStr = JSON.stringify(extraWarmUrls);
+  const lazyManifestStr = JSON.stringify(lazyManifest);
+  const lazyWarmStr = JSON.stringify(lazyWarmUrls);
 
   useEffect(() => {
     let cancelled = false;
@@ -2250,6 +2305,92 @@ export function useAssets(
       });
     };
   }, [manifestStr, extraStr]);
+
+  // Silently preload Level 2/3 assets and non-critical audio after core assets are ready
+  useEffect(() => {
+    if (!isReady) return;
+    let cancelled = false;
+    const lazyEntries = Object.entries(
+      JSON.parse(lazyManifestStr) as Record<string, string>,
+    );
+    const lazyWarm = JSON.parse(lazyWarmStr) as string[];
+    const objectUrlsToRevoke: string[] = [];
+
+    // Clean up stale v1 cache containing old heavy PNGs
+    if (typeof caches !== 'undefined') {
+      void caches.delete('thaniya-go-assets-v1').catch(() => {});
+    }
+
+    const loadLazyImage = (id: string, src: string, fallbackUrl?: string) => {
+      const img = new Image();
+      let retried = false;
+      if (!src.startsWith('blob:')) img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const commit = () => {
+          if (!cancelled) {
+            setAssets((prev) => ({...prev, [id]: img}));
+          }
+        };
+        if (typeof img.decode === 'function') {
+          img.decode().then(commit).catch(commit);
+        } else {
+          commit();
+        }
+      };
+      img.onerror = () => {
+        if (!retried && fallbackUrl) {
+          retried = true;
+          img.removeAttribute('crossorigin');
+          img.src = fallbackUrl;
+          return;
+        }
+        if (!retried && !src.startsWith('blob:')) {
+          retried = true;
+          img.removeAttribute('crossorigin');
+          img.src = src;
+        }
+      };
+      img.src = src;
+    };
+
+    lazyEntries.forEach(([id, url]) => {
+      const isRelativeLocal = !/^https?:\/\//i.test(url);
+      if (isRelativeLocal) {
+        void fetchWithPersistentCache(url)
+          .then((res) => (res ? res.blob() : null))
+          .then((blob) => {
+            if (cancelled) return;
+            if (blob && blob.size > 0) {
+              const objUrl = URL.createObjectURL(blob);
+              objectUrlsToRevoke.push(objUrl);
+              loadLazyImage(id, objUrl, url);
+            } else {
+              loadLazyImage(id, url);
+            }
+          })
+          .catch(() => {
+            if (!cancelled) loadLazyImage(id, url);
+          });
+      } else {
+        loadLazyImage(id, url);
+      }
+    });
+
+    lazyWarm.forEach((url) => {
+      void fetchWithPersistentCache(url).catch(() => {});
+    });
+
+    return () => {
+      cancelled = true;
+      objectUrlsToRevoke.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // Ignore
+        }
+      });
+    };
+  }, [isReady, lazyManifestStr, lazyWarmStr]);
 
   const progress =
     totalCount > 0 ? Math.min(100, Math.round((loadedCount / totalCount) * 100)) : 100;
