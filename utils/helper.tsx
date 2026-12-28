@@ -1293,11 +1293,21 @@ class GameAudio {
 
   /**
    * Plays custom assets/sfx/bear.mp3 when a placed bear roars to scare away elephants.
+   * Returns audio duration in seconds and invokes `onEnded` when the roar finishes.
    */
-  playBearRoar(): void {
+  playBearRoar(onEnded?: () => void): number {
+    const cached = this.audioBuffers.get(GameAudio.BEAR_SFX_URL);
     const b = this.begin();
-    if (!b) return;
+    if (!b) {
+      return cached && Number.isFinite(cached.duration) ? cached.duration : 1.6;
+    }
     const {ctx, out} = b;
+    let endedFired = false;
+    const fireEnded = () => {
+      if (endedFired) return;
+      endedFired = true;
+      onEnded?.();
+    };
     const playBuffer = (buf: AudioBuffer) => {
       const src = ctx.createBufferSource();
       src.buffer = buf;
@@ -1311,17 +1321,19 @@ class GameAudio {
         } catch {
           // Ignore
         }
+        fireEnded();
       };
       src.start(0);
     };
-    const cached = this.audioBuffers.get(GameAudio.BEAR_SFX_URL);
     if (cached) {
       playBuffer(cached);
-      return;
+      return Math.max(0.6, cached.duration);
     }
     void this.loadAudioBuffer(GameAudio.BEAR_SFX_URL).then((buf) => {
       if (buf) playBuffer(buf);
+      else fireEnded();
     });
+    return 1.6;
   }
 
   /**

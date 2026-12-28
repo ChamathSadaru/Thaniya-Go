@@ -620,7 +620,11 @@ function writeClearedLevels(levels: number[]) {
   }
 }
 
+// TEMPORARY TEST FLAG: set to false before final release to re-enable Level 1 -> 2 -> 3 lock progression
+const TEMP_UNLOCK_ALL_LEVELS = true;
+
 function isLevelUnlocked(level: number, cleared: ReadonlyArray<number>): boolean {
+  if (TEMP_UNLOCK_ALL_LEVELS) return true;
   if (level <= 1) return true;
   return cleared.includes(level - 1);
 }
@@ -768,8 +772,14 @@ interface PlacedBear {
   y: number;
   scaresLeft: number;
   roarTimer: number;
+  roarDuration: number;
   roarCooldown: number;
   bobPhase: number;
+  fleeing: boolean;
+  fleeVx: number;
+  fleeVy: number;
+  facingLeft: boolean;
+  dustAccum: number;
 }
 
 interface MusicNoteParticle {
@@ -2654,9 +2664,15 @@ export default function App() {
       x: p.x,
       y: p.y + 8,
       scaresLeft: 2,
-      roarTimer: 0.45,
+      roarTimer: 0,
+      roarDuration: 1.6,
       roarCooldown: 0.25,
       bobPhase: 0,
+      fleeing: false,
+      fleeVx: 0,
+      fleeVy: 0,
+      facingLeft: !p.facingRight,
+      dustAccum: 0,
     });
     s.shockwaves.push({
       x: p.x,
@@ -3419,7 +3435,9 @@ export default function App() {
       s.elephants.some((el) => el.kind === 'tusker' && !el.tusksMissing) ||
       s.spawnQueue.some((k) => k === 'tusker');
     const satakeEnabled =
-      s.level === 2 && clearedLevelsRef.current.includes(1) && hasTuskerThreat;
+      s.level === 2 &&
+      (TEMP_UNLOCK_ALL_LEVELS || clearedLevelsRef.current.includes(1)) &&
+      hasTuskerThreat;
     const hasSatakePickup = s.pickups.some((pk) => pk.kind === 'satake');
     if (
       satakeEnabled &&
@@ -3451,23 +3469,47 @@ export default function App() {
       }
     }
 
-    // Placed Bears guard AI: roar & scare up to 2 approaching elephants each!
+    // Placed Bears guard AI: shake for full bear.mp3 roar duration, scare 2 elephants, then sprint into the jungle!
     for (let bi = s.placedBears.length - 1; bi >= 0; bi--) {
       const b = s.placedBears[bi];
+      if (b.fleeing) {
+        b.bobPhase += dt * 18;
+        b.x += b.fleeVx * dt;
+        b.y += b.fleeVy * dt;
+        b.dustAccum += dt;
+        if (b.dustAccum >= 0.11) {
+          b.dustAccum = 0;
+          spawnDust(b.x, b.y + 12, 3, Math.atan2(-b.fleeVy, -b.fleeVx));
+        }
+        if (
+          b.x < -75 ||
+          b.x > canvasWidth + 75 ||
+          b.y < -75 ||
+          b.y > canvasHeight + 75
+        ) {
+          s.placedBears.splice(bi, 1);
+          syncHudSnapshot();
+        }
+        continue;
+      }
+
       b.bobPhase += dt * 3.5;
       if (b.roarTimer > 0) b.roarTimer = Math.max(0, b.roarTimer - dt);
       if (b.roarCooldown > 0) b.roarCooldown = Math.max(0, b.roarCooldown - dt);
 
       if (b.scaresLeft > 0 && b.roarCooldown <= 0) {
         const bearGuardRadius = assistActive ? 165 : 145;
-        let scaredOne = false;
         for (const el of s.elephants) {
           if (el.state === 'fleeing' || el.state === 'hypnotized') continue;
           if (Math.hypot(el.x - b.x, el.y - b.y) <= bearGuardRadius) {
             b.scaresLeft -= 1;
-            b.roarTimer = 0.65;
-            b.roarCooldown = 0.7;
-            scaredOne = true;
+            b.facingLeft = el.x < b.x;
+            const roarDur = gameAudio.playBearRoar(() => {
+              b.roarTimer = 0;
+            });
+            b.roarDuration = Math.max(0.7, roarDur);
+            b.roarTimer = b.roarDuration;
+            b.roarCooldown = b.roarDuration + 0.15;
             forceElephantRetreat(
               el,
               'වලහාට බය වුණා!',
@@ -3478,8 +3520,7 @@ export default function App() {
             el.fleeStyle = 'startled';
             el.startledTimer = 1.65;
             el.earFlare = 1;
-            triggerScreenShake(0.22, 6);
-            gameAudio.playBearRoar();
+            triggerScreenShake(0.24, 6.2);
             gameAudio.playElephantTrumpet(true);
             gameAudio.playStampedeThud();
             s.shockwaves.push({
@@ -3502,15 +3543,38 @@ export default function App() {
             break;
           }
         }
-        if (scaredOne && b.scaresLeft <= 0) {
-          b.roarTimer = 0.55;
-        }
       }
 
+      // After finishing the 2nd roar audio, turn & run off into the nearest jungle border!
       if (b.scaresLeft <= 0 && b.roarTimer <= 0) {
-        spawnDust(b.x, b.y, 10, 0);
-        addFloatingText(b.x, b.y - 26, 'වලහා කැලයට ගියා!', '#cbd5e1', 0.95);
-        s.placedBears.splice(bi, 1);
+        b.fleeing = true;
+        const dLeft = b.x;
+        const dRight = canvasWidth - b.x;
+        const dTop = b.y;
+        const dBottom = canvasHeight - b.y;
+        const minD = Math.min(dLeft, dRight, dTop, dBottom);
+        let dirX = 0;
+        let dirY = 0;
+        if (minD === dLeft) {
+          dirX = -1;
+          dirY = (Math.random() - 0.5) * 0.3;
+        } else if (minD === dRight) {
+          dirX = 1;
+          dirY = (Math.random() - 0.5) * 0.3;
+        } else if (minD === dTop) {
+          dirX = (Math.random() - 0.5) * 0.35;
+          dirY = -1;
+        } else {
+          dirX = (Math.random() - 0.5) * 0.35;
+          dirY = 1;
+        }
+        const len = Math.hypot(dirX, dirY) || 1;
+        const fleeSpd = 240;
+        b.fleeVx = (dirX / len) * fleeSpd;
+        b.fleeVy = (dirY / len) * fleeSpd;
+        b.facingLeft = b.fleeVx < 0;
+        spawnDust(b.x, b.y + 10, 10, Math.atan2(-b.fleeVy, -b.fleeVx));
+        addFloatingText(b.x, b.y - 30, 'වලහා කැලයට දිව්වා! 🐻', '#cbd5e1', 0.95);
         syncHudSnapshot();
       }
     }
@@ -4819,30 +4883,45 @@ export default function App() {
       ctx.restore();
     }
 
-    // 6b. Placed Guard Bears (Level 3)
+    // 6b. Placed Guard Bears (Level 3) — shakes for full bear.mp3 roar, then sprints into jungle!
     for (const b of s.placedBears) {
-      const bobY = Math.sin(b.bobPhase) * 2.2;
-      const roarScale = b.roarTimer > 0 ? 1 + Math.sin((b.roarTimer / 0.65) * Math.PI) * 0.18 : 1;
-      ctx.save();
-      ctx.translate(b.x, b.y + bobY);
+      const isRoaring = !b.fleeing && b.roarTimer > 0;
+      const shakeX = isRoaring ? Math.sin(now * 58) * 4.6 : 0;
+      const shakeY = isRoaring ? Math.cos(now * 47) * 3.2 : 0;
+      const bobY = b.fleeing
+        ? -Math.abs(Math.sin(b.bobPhase)) * 8.5
+        : Math.sin(b.bobPhase) * 2.2;
+      const roarScale = isRoaring ? 1.12 + Math.sin(now * 28) * 0.06 : 1;
+      const bearTilt = b.fleeing
+        ? (b.facingLeft ? -0.13 : 0.13) + Math.sin(b.bobPhase) * 0.08
+        : isRoaring
+          ? Math.sin(now * 34) * 0.14
+          : 0;
 
-      // Subtle guard perimeter ring
-      ctx.strokeStyle =
-        b.roarTimer > 0 ? 'rgba(251, 191, 36, 0.85)' : 'rgba(217, 119, 6, 0.38)';
-      ctx.lineWidth = b.roarTimer > 0 ? 3 : 1.6;
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.arc(0, 0, 145, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.save();
+      ctx.translate(b.x + shakeX, b.y + bobY + shakeY);
+
+      // Subtle guard perimeter ring (hidden while sprinting away)
+      if (!b.fleeing) {
+        ctx.strokeStyle = isRoaring
+          ? 'rgba(251, 191, 36, 0.9)'
+          : 'rgba(217, 119, 6, 0.38)';
+        ctx.lineWidth = isRoaring ? 3 : 1.6;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 145, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
 
       // Ground shadow
       ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
       ctx.beginPath();
-      ctx.ellipse(0, 16, 30, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 16 - bobY * 0.3, 30, 13, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.scale(roarScale, roarScale);
+      ctx.rotate(bearTilt);
+      ctx.scale((b.facingLeft ? -1 : 1) * roarScale, roarScale);
       drawAsset(
         ctx,
         assets['bear'],
@@ -4859,17 +4938,19 @@ export default function App() {
       );
       ctx.restore();
 
-      // Remaining scares badge above placed bear
-      ctx.save();
-      ctx.font = `800 11px ${THEME.displayFont}`;
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 3.5;
-      ctx.strokeStyle = 'rgba(6, 9, 20, 0.92)';
-      const bLabel = `🐻 ${b.scaresLeft}/2`;
-      ctx.strokeText(bLabel, b.x, b.y - 34 + bobY);
-      ctx.fillStyle = '#fde047';
-      ctx.fillText(bLabel, b.x, b.y - 34 + bobY);
-      ctx.restore();
+      // Remaining scares badge above placed bear (hidden once running away)
+      if (!b.fleeing) {
+        ctx.save();
+        ctx.font = `800 11px ${THEME.displayFont}`;
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(6, 9, 20, 0.92)';
+        const bTxt = `🐻 ${b.scaresLeft}/2`;
+        ctx.strokeText(bTxt, b.x, b.y - 36);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(bTxt, b.x, b.y - 36);
+        ctx.restore();
+      }
     }
 
     // 7. Elephants (Regular & Rogue Tuskers)
@@ -4989,13 +5070,18 @@ export default function App() {
           : el.variant === 'mud' && assets['elephantMud']
             ? assets['elephantMud']
             : assets['elephant'];
+      const drawW = baseW;
+      const drawH =
+        enemySprite && enemySprite.naturalWidth > 0 && enemySprite.naturalHeight > 0
+          ? Math.round(drawW * (enemySprite.naturalHeight / enemySprite.naturalWidth))
+          : baseH;
       drawAsset(
         ctx,
         enemySprite,
-        -baseW / 2,
-        -baseH / 2,
-        baseW,
-        baseH,
+        -drawW / 2,
+        -drawH / 2,
+        drawW,
+        drawH,
         (fctx) => {
           fctx.fillStyle = isTusker ? '#334155' : '#64748b';
           fctx.beginPath();
@@ -5585,6 +5671,20 @@ export default function App() {
         carveLight(crop.x, crop.y, 125, crop.underAttack ? 0.52 : 0.28);
       }
 
+      // Level 3 Advanced Jungle Atmosphere: flickering trailside watch-lanterns & occasional distant lightning flash!
+      if (s.level === 3) {
+        const lFlicker = Math.sin(now * 11) * 5 + Math.cos(now * 17) * 3;
+        carveLight(405, 376, 92 + lFlicker, 0.72);
+        carveLight(1095, 376, 92 - lFlicker, 0.72);
+        // Periodic brief distant lightning silhouette flash every ~16s
+        const boltCycle = now % 16.5;
+        if (boltCycle < 0.24) {
+          const boltAlpha = Math.sin((boltCycle / 0.24) * Math.PI) * 0.42;
+          lctx.fillStyle = `rgba(0, 0, 0, ${boltAlpha})`;
+          lctx.fillRect(0, 0, canvasWidth, canvasHeight);
+        }
+      }
+
       // Thrown Ali Wedi fuse light
       for (const pr of s.projectiles) {
         carveLight(pr.x, pr.y, 82 + Math.sin(now * 35) * 10, 0.92);
@@ -5739,6 +5839,45 @@ export default function App() {
       155,
       'rgba(255, 130, 30, 0.2)',
     );
+
+    // Level 3: Drifting jungle mist wisps, trailside watch-lantern warm halos & lightning sheen
+    if (s.level === 3) {
+      for (const [lx, ly] of [
+        [405, 376],
+        [1095, 376],
+      ] as const) {
+        drawWarmGlow(lx, ly, 68, 'rgba(251, 191, 36, 0.24)');
+        ctx.save();
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(lx - 3, ly - 4, 6, 14);
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(lx, ly - 6, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      if (!lowQualityModeRef.current) {
+        ctx.save();
+        for (let m = 0; m < 4; m++) {
+          const mx = ((now * (14 + m * 4) + m * 360) % (canvasWidth + 320)) - 160;
+          const my = 165 + m * 155 + Math.sin(now * 0.45 + m) * 20;
+          const mistGrad = ctx.createRadialGradient(mx, my, 12, mx, my, 190);
+          mistGrad.addColorStop(0, 'rgba(148, 163, 184, 0.08)');
+          mistGrad.addColorStop(1, 'rgba(148, 163, 184, 0)');
+          ctx.fillStyle = mistGrad;
+          ctx.beginPath();
+          ctx.ellipse(mx, my, 190, 68, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      const boltCycle = now % 16.5;
+      if (boltCycle < 0.24) {
+        const boltAlpha = Math.sin((boltCycle / 0.24) * Math.PI) * 0.16;
+        ctx.fillStyle = `rgba(186, 230, 253, ${boltAlpha})`;
+        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+      }
+    }
 
     for (const fl of s.flashes) {
       const ratio = clamp(fl.life / Math.max(0.05, fl.maxLife), 0, 1);
@@ -6776,7 +6915,7 @@ export default function App() {
               )}
 
               {/* 4b. දළ ගාන (Tusks Collected Counter Badge — Mission 2 only when සාටකේ is active) */}
-              {((hud.level === 2 && clearedLevels.includes(1)) || hud.tusksCollected > 0) && (
+              {((hud.level === 2 && (TEMP_UNLOCK_ALL_LEVELS || clearedLevels.includes(1))) || hud.tusksCollected > 0) && (
                 <div
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#2a170c]/95 border-2 border-amber-400/75 text-yellow-100 text-[11px] sm:text-xs md:text-sm font-extrabold whitespace-nowrap shadow-[0_4px_12px_rgba(0,0,0,0.85)]"
                   style={{fontFamily: THEME.displayFont}}>
@@ -6873,16 +7012,18 @@ export default function App() {
                   SENSITIVITY_PRESETS[sensitivity].stickRadiusMult,
               )}
               axis="xy"
-              className="left-8 w-[calc(50%-40px)] max-w-[220px] h-[45%] max-h-[200px] min-h-[120px]"
+              className="w-[42%] max-w-[200px] h-[46%] max-h-[190px] min-h-[120px]"
               style={{
-                bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
+                left: 'max(6px, env(safe-area-inset-left, 0px))',
+                bottom: 'max(8px, env(safe-area-inset-bottom, 0px))',
               }}
             />
 
             <div
-              className="absolute right-8 flex flex-wrap justify-end items-end gap-2.5 max-w-[calc(50%-40px)]"
+              className="absolute flex flex-wrap justify-end items-end gap-2 max-w-[calc(50%-16px)]"
               style={{
-                bottom: 'calc(28px + env(safe-area-inset-bottom, 0px))',
+                right: 'max(10px, env(safe-area-inset-right, 0px))',
+                bottom: 'max(10px, env(safe-area-inset-bottom, 0px))',
               }}>
               {hud.carryingBear && (
                 <TapButton

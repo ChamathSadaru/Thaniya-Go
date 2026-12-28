@@ -211,7 +211,10 @@ export function FloatingStick({
     }
     centerStick();
     if (baseRef.current) {
-      Object.assign(baseRef.current.style, {left: '50%', top: '50%'});
+      Object.assign(baseRef.current.style, {
+        left: '58px',
+        top: 'calc(100% - 58px)',
+      });
     }
   };
 
@@ -279,7 +282,7 @@ export function FloatingStick({
       <div
         ref={baseRef}
         className="absolute -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full opacity-75 drop-shadow-[0_6px_14px_rgba(0,0,0,0.8)] transition-opacity duration-100"
-        style={{left: '50%', top: '50%'}}>
+        style={{left: '58px', top: 'calc(100% - 58px)'}}>
         <img
           src="assets/ui/joystick_base.webp"
           alt=""
